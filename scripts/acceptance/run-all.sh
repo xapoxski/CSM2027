@@ -9,10 +9,10 @@
 # Kræver: bash, curl, jq
 cd "$(dirname "$0")"
 total_ok=0; total_fail=0
-for t in partner company logistics transfer cases flows bulletins vankit saved; do
+for t in partner company logistics transfer cases flows bulletins vankit saved supplier-returns; do
   out=$(bash ./$t.sh 2>&1)
   line=$(echo "$out" | grep -E "^RESULTAT" | tail -1)
-  printf "%-10s %s\n" "$t" "${line:-(intet resultat – se output nedenfor)}"
+  printf "%-17s %s\n" "$t" "${line:-(intet resultat – se output nedenfor)}"
   echo "$out" | grep -E "FEJL" | sed 's/^/           /'
   ok=$(echo "$line" | grep -oE "[0-9]+ OK" | grep -oE "[0-9]+"); fail=$(echo "$line" | grep -oE "[0-9]+ fejl" | grep -oE "[0-9]+")
   total_ok=$((total_ok + ${ok:-0})); total_fail=$((total_fail + ${fail:-1}))

@@ -51,6 +51,7 @@ import {
 import { api, date, money } from "./api";
 import type { Activity, Lookups, User } from "./types";
 import PosPage from "./PosPage";
+import { SupplierReturnsPanel } from "./SupplierReturns";
 import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, TroubleshootingPanel, TroubleshootingSettings, BulletinBoard, BulletinSettings, VanKitPanel, SavedSearches, ChangePasswordDialog, companyNameSync } from "./Extensions";
 import { PartnerPortalPage, PublicIntakePage, PublicPhotoUploadPage, PublicQuoteResponsePage } from "./ExternalPortals";
 
@@ -6251,6 +6252,12 @@ function WarehousesPage({
             warehouseId={selected}
             warehouses={warehouses}
             user={user}
+          />
+          <SupplierReturnsPanel
+            warehouseId={selected}
+            canOperate={!!active?.can_operate}
+            canAdjust={allowed(user, "inventory.adjust")}
+            openActivity={openActivity}
           />
         </>
       )}
@@ -12806,6 +12813,12 @@ function Reports({ user }: { user: User }) {
       p: "Afsluttede aktiviteter og deres fakturastatus.",
       i: BarChart3,
       url: "billing",
+    },
+    {
+      t: "Returdele uden kreditnota",
+      p: "Leverandørreturer afsendt i perioden, som endnu mangler kreditnota.",
+      i: Package,
+      url: "supplier-returns",
     },
     {
       t: "Flow og kapacitet",

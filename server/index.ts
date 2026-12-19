@@ -22,6 +22,7 @@ import {
   requirePermission,
 } from "./auth.js";
 import { registerPosRoutes } from "./pos.js";
+import { initSupplierReturns, registerSupplierReturnRoutes } from "./supplier-returns.js";
 import { company, companyAddressLines, companyBankLine, companyLogoBuffer, initExtensions, registerExtensionRoutes, sendStockRequest } from "./extensions.js";
 import { consumeReservedActivityParts } from "./inventory.js";
 import {
@@ -6971,6 +6972,27 @@ const reportDefinitions: Record<
       ]);
     },
   },
+  "supplier-returns": {
+    title: "Returdele uden kreditnota",
+    subtitle: "Leverandørreturer afsendt i perioden, som mangler (fuld) kreditnota",
+    columns: ["Retur", "Leverandør", "Afsendt", "Dage", "RMA", "Værdi", "Krediteret"],
+    widths: [80, 110, 58, 36, 75, 70, 70],
+    load: async (from, to) => {
+      const r = await query(
+        "SELECT r.return_number,s.name supplier_name,r.shipped_at,floor(extract(epoch from(now()-r.shipped_at))/86400)::int days,r.rma_number,COALESCE((SELECT sum(l.quantity*l.unit_cost) FROM supplier_return_lines l WHERE l.supplier_return_id=r.id),0)::numeric value,COALESCE(r.credited_amount,0)::numeric credited FROM supplier_returns r JOIN suppliers s ON s.id=r.supplier_id WHERE r.status IN ('Afsendt','Delvist krediteret') AND r.shipped_at>=$1::date AND r.shipped_at<$2::date+interval '1 day' ORDER BY r.shipped_at",
+        [from, to],
+      );
+      return r.rows.map((x) => [
+        x.return_number,
+        x.supplier_name,
+        new Date(x.shipped_at).toLocaleDateString("da-DK"),
+        x.days,
+        x.rma_number || "—",
+        `${Number(x.value).toFixed(2)} kr.`,
+        `${Number(x.credited).toFixed(2)} kr.`,
+      ]);
+    },
+  },
   flow: {
     title: "Flow og kapacitet",
     subtitle: "Fordeling på kø, status og gennemsnitlig sagsalder",
@@ -7191,6 +7213,7 @@ app.patch("/api/users/:id", requireAuth, async (req, res) => {
 });
 
 registerExtensionRoutes(app, { pdfBuffer, pdfTitle, canOperateWarehouse });
+registerSupplierReturnRoutes(app, { pdfBuffer, pdfTitle, canOperateWarehouse, hasPermission });
 registerPosRoutes(app);
 app.use(express.static(path.join(process.cwd(), "dist")));
 app.use((_req, res) =>
@@ -7264,6 +7287,7 @@ async function processEconomicTransferQueue() {
 
 initializeDatabase()
   .then(() => initExtensions())
+  .then(() => initSupplierReturns())
   .then(() => {
     app.listen(port, () =>
       console.log(`FixPhone CSM kører på http://localhost:${port}`),

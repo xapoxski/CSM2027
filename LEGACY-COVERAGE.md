@@ -20,10 +20,11 @@
 > | Dashboard | Dynamisk ugedag; "Nye i dag" tæller kun dagens nye; "Høj prioritet" medtager Kritisk. |
 > | Profil | Profilknappen åbner "Skift adgangskode" (kræver nuværende kode, logger øvrige sessioner ud). |
 > | Fejlrettelse | Oprettelse af forsendelse fejlede altid ("status is not defined") – rettet. |
+> | `Warehouse/PartReturns*.aspx`, `EngineerPartReturns.aspx`, Excel "returdele uden kreditnota" | **Indført** som Lagre › Leverandørretur (RMA): DOA/WPIB-dele fra sager foreslås automatisk, lagervarer kan sendes retur med årsag; kladde → afsendt (lageret reguleres, sagen får en note) → delvist krediteret/krediteret eller afvist (evt. tilbage på lager). Returseddel-PDF og rapporten "Returdele uden kreditnota". Kostpris og beløb kun med økonomiadgang. |
 >
 > Fortsat bevidst udeladt: Apple GSX/FMI, Fujitsu FSC/WCM/Adler, Xerox, ScalePoint, Kunde-/KF-forsikringssærflows (Tryg 6000/5823, aldersafskrivning) og intranetdelen (medarbejderfotos, månedens medarbejder, SMS). Produktionsdata kan først migreres, når der er adgang til den aktive SQL Server – de fundne scripts indeholder kun skema.
 >
-> Accepttest: `bash scripts/acceptance/run-all.sh` (146+ kontroller mod en kørende testinstallation).
+> Accepttest: `bash scripts/acceptance/run-all.sh` (176 kontroller mod en kørende testinstallation).
 
 Audit udført 26. august 2026 ud fra alle produktionsrelevante `.aspx`-sider og deres code-behind i `WebSiteKopi/CSM`, API/datamodel i den nye løsning samt en skrivebeskyttet browsergennemgang af alle nye menuer og aktivitetsfaner.
 

@@ -151,3 +151,24 @@ tr.vankit-low td:nth-child(2){color:#b45309;font-weight:700}
 .column-picker summary{cursor:pointer;list-style:none;border:1px solid var(--line);border-radius:8px;padding:6px 12px;background:#fff;font-weight:600;color:#334155}
 .column-picker[open]>div{position:absolute;right:0;top:36px;z-index:30;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:10px 14px;display:flex;flex-direction:column;gap:6px;min-width:220px}
 .column-picker label{display:flex;gap:8px;align-items:center;white-space:nowrap}
+
+/* Leverandørretur (RMA) */
+.supplier-returns .row-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.supplier-returns td small a{display:inline}
+.inline-check{display:inline-flex;align-items:center;gap:7px;font-size:11px;color:#4f5d70;padding:0 25px 14px}
+.card-head .inline-check{padding:0 6px 0 0}
+.return-candidates{margin:14px 21px 4px}
+.overdue{color:#c84444;font-weight:700}
+.dialog-sub{font-size:12px;margin:4px 25px 8px;color:#34445b}
+.return-pick{max-height:210px;overflow:auto;margin:0 25px 12px;border:1px solid var(--line);border-radius:9px}
+.return-pick label{display:flex;gap:10px;align-items:flex-start;padding:9px 12px;border-bottom:1px solid #edf0f3;cursor:pointer}
+.return-pick label:last-child{border:0}
+.return-pick span{display:flex;flex-direction:column;font-size:11px}
+.return-pick small{color:#7d8998;font-size:10px}
+.return-line{display:grid;grid-template-columns:2fr 64px 120px 1fr 36px;gap:8px;margin:0 25px 8px}
+.return-line input,.return-line select{border:1px solid #d5dde6;border-radius:8px;padding:8px;font-size:11px;min-width:0}
+.return-line .icon-button{width:36px;height:36px}
+.supplier-returns + .modal-backdrop .modal,.modal:has(.return-pick){width:min(760px,94vw)}
+.modal>.button.ghost{margin:0 25px 10px}
+.modal .scan-idle{margin:12px 25px 0;font-size:11px;color:#6b778c}
+@media(max-width:700px){.return-line{grid-template-columns:1fr 64px}}
