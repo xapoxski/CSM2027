@@ -52,6 +52,7 @@ import { api, date, money } from "./api";
 import type { Activity, Lookups, User } from "./types";
 import PosPage from "./PosPage";
 import { SupplierReturnsPanel } from "./SupplierReturns";
+import { ProfileSettings, UserPermissionsDialog } from "./Profiles";
 import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, TroubleshootingPanel, TroubleshootingSettings, BulletinBoard, BulletinSettings, VanKitPanel, SavedSearches, ChangePasswordDialog, companyNameSync } from "./Extensions";
 import { PartnerPortalPage, PublicIntakePage, PublicPhotoUploadPage, PublicQuoteResponsePage } from "./ExternalPortals";
 
@@ -80,6 +81,9 @@ const statusTone: Record<string, string> = {
   "Klar til afhentning": "green",
   Afsluttet: "gray",
 };
+// Menupunkter kan skjules via medarbejderens rettighedsprofil (aldrig for administratorer)
+const menuVisible = (user: User, page: string) =>
+  user.role === "admin" || !(user.hidden_menus || []).includes(page);
 const allowed = (user: User, permission: string) =>
   user.role === "admin" ||
   (user.role === "auditor" &&
@@ -344,7 +348,10 @@ function Sidebar({
       ["ai-control", "Kontrolagent", Sparkles],
       ["reports", "Rapporter", BarChart3],
     ] as [Page, string, any][]
-  ).filter(([id]) => id !== "invoices" || allowed(user, "finance.view"));
+  ).filter(
+    ([id]) =>
+      (id !== "invoices" || allowed(user, "finance.view")) && menuVisible(user, id),
+  );
   const showSettings = true;
   const [changingPassword, setChangingPassword] = useState(false);
   return (
@@ -378,13 +385,13 @@ function Sidebar({
               <Settings />
               <span>System og printere</span>
             </button>
-            <button
+            {menuVisible(user, "customers") && <button
               className={page === "customers" ? "active" : ""}
               onClick={() => setPage("customers")}
             >
               <Users />
               <span>Kunder</span>
-            </button>
+            </button>}
           </>
         )}
       </nav>
@@ -12218,83 +12225,6 @@ function PrinterSettings() {
   );
 }
 
-function PermissionsDialog({
-  person,
-  close,
-}: {
-  person: any;
-  close: () => void;
-}) {
-  const [items, setItems] = useState<any[]>([]),
-    [error, setError] = useState("");
-  useEffect(() => {
-    api<any[]>(`/users/${person.id}/permissions`)
-      .then(setItems)
-      .catch((e) => setError(e.message));
-  }, []);
-  async function save() {
-    try {
-      await api(`/users/${person.id}/permissions`, {
-        method: "PUT",
-        body: JSON.stringify({
-          permissions: items.filter((x) => x.allowed).map((x) => x.permission),
-        }),
-      });
-      close();
-    } catch (e: any) {
-      setError(e.message);
-    }
-  }
-  return (
-    <div className="modal-backdrop">
-      <section className="modal">
-        <div className="modal-head">
-          <div>
-            <span className="kicker">RETTIGHEDER</span>
-            <h2>{person.name}</h2>
-          </div>
-          <button onClick={close}>
-            <X />
-          </button>
-        </div>
-        <div className="permission-list">
-          {items.map((p, i) => (
-            <label key={p.permission}>
-              <input
-                type="checkbox"
-                checked={p.allowed}
-                onChange={(e) =>
-                  setItems(
-                    items.map((x, n) =>
-                      n === i ? { ...x, allowed: e.target.checked } : x,
-                    ),
-                  )
-                }
-              />
-              <span>
-                <b>{p.permission}</b>
-                <small>Giver adgang til dette funktionsområde</small>
-              </span>
-            </label>
-          ))}
-        </div>
-        {error && (
-          <div className="error">
-            <CircleAlert />
-            {error}
-          </div>
-        )}
-        <div className="modal-actions">
-          <Button kind="ghost" onClick={close}>
-            Annuller
-          </Button>
-          <Button onClick={save}>Gem rettigheder</Button>
-        </div>
-      </section>
-    </div>
-  );
-}
-
 function AIControl({ openActivity }: { openActivity: (id: number) => void }) {
   const [data, setData] = useState<any>({ items: [], summary: {} }),
     [policy, setPolicy] = useState<any>(),
@@ -12653,6 +12583,9 @@ function SettingsPage({ user }: { user: User }) {
                             : u.role === "auditor"
                               ? "Revisor"
                               : "Medarbejder"}
+                          {u.role !== "admin" && (
+                            <small>{u.profile_name || "Ingen profil"}</small>
+                          )}
                         </td>
                         <td>
                           <b>{u.store_name || "Ingen fast butik"}</b>
@@ -12739,6 +12672,7 @@ function SettingsPage({ user }: { user: User }) {
                 </table>
               </div>
             </section>
+            <ProfileSettings onChanged={() => void load()} />
             <PartnerAccountSettings />
           </>
         ))}
@@ -12768,9 +12702,10 @@ function SettingsPage({ user }: { user: User }) {
         />
       )}
       {permissions && (
-        <PermissionsDialog
+        <UserPermissionsDialog
           person={permissions}
           close={() => setPermissions(undefined)}
+          saved={() => void load()}
         />
       )}{" "}
       {warehouseAccess && (
@@ -12990,6 +12925,10 @@ function InternalApp() {
       </div>
     );
   if (!user) return <Login onLogin={setUser} />;
+  if (page !== "settings" && !menuVisible(user, page)) {
+    const first = (["dashboard", "overview", "activities", "new", "history", "parts", "warehouses", "logistics", "reports"] as Page[]).find((p) => menuVisible(user, p));
+    if (first && first !== page) setTimeout(() => setPage(first), 0);
+  }
   const canFinance = allowed(user, "finance.view");
   if (directActivityId)
     return (

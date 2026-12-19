@@ -172,3 +172,12 @@ tr.vankit-low td:nth-child(2){color:#b45309;font-weight:700}
 .modal>.button.ghost{margin:0 25px 10px}
 .modal .scan-idle{margin:12px 25px 0;font-size:11px;color:#6b778c}
 @media(max-width:700px){.return-line{grid-template-columns:1fr 64px}}
+.duplicate-warning .duplicate-other{font-size:13px;font-weight:600;opacity:.85}
+/* Rettighedsprofiler */
+.profile-modal{width:min(820px,94vw);max-height:92vh;display:flex;flex-direction:column}
+.profile-modal .profile-body{overflow:auto;padding-bottom:8px}
+.profile-modal .permission-list{padding-top:0}
+.permission-list.menu-list{grid-template-columns:repeat(3,1fr)}
+.permission-list label.via-profile{background:#f4f8f2}
+.permission-list b em{font-style:normal;font-size:9px;color:#4d7c0f;margin-left:6px;display:inline-flex;align-items:center;gap:3px}
+.permission-list b em svg{width:11px;height:11px}

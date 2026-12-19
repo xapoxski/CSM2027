@@ -1,4 +1,4 @@
-export type User = { id:number; name:string; email:string; role:string; store_id?:number; permissions?:string[] };
+export type User = { id:number; name:string; email:string; role:string; store_id?:number; permissions?:string[]; hidden_menus?:string[]; profile_id?:number|null; profile_name?:string|null; store_scoped?:boolean };
 export type Lookups = { customers:any[]; users:any[]; stores:any[]; queues:string[]; technicianQueues?:any[]; statuses:string[]; priorities:string[]; paymentTypes:string[]; vendors:string[]; partners:string[]; teams:string[]; intakeSources:string[]; serviceTypes?:string[]; errorCodes?:string[]; carriers?:string[]; masterData?:any[] };
 export type Activity = {
   id:number; customer_id?:number; customer_name?:string; contact_name?:string; customer_email?:string; customer_phone?:string;

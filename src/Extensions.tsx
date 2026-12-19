@@ -563,11 +563,16 @@ export function SerialDuplicateWarning({ serial }: { serial: string }) {
     return () => clearTimeout(t);
   }, [serial]);
   if (!hits.open.length && !hits.recent.length) return null;
-  const link = (x: any) => (
+  const link = (x: any, n: number) =>
+    x.other_store ? (
+      <span key={`o${n}`} className="duplicate-other">
+        Sag i {x.store_name} · {[x.vendor, x.product].filter(Boolean).join(" ")} · {x.closed ? `lukket ${new Date(x.closed_at).toLocaleDateString("da-DK")}` : x.status} – kontakt butikken
+      </span>
+    ) : (
     <a key={x.id} href={`/sag/${x.id}`} target="_blank" rel="noreferrer">
       #{x.id} · {x.customer_name} · {[x.vendor, x.product].filter(Boolean).join(" ")} · {x.closed ? `lukket ${new Date(x.closed_at).toLocaleDateString("da-DK")}${x.close_code ? ` (${x.close_code})` : ""}` : x.status}
     </a>
-  );
+    );
   return (
     <div className={`field wide duplicate-warning ${hits.open.length ? "open" : ""}`}>
       <b>{hits.open.length ? `Der findes allerede ${hits.open.length} åben sag(er) på dette serienr./IMEI` : "Enheden har været inde inden for de seneste 90 dage"}</b>

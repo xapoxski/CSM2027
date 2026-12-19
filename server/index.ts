@@ -18,11 +18,13 @@ import {
 import {
   createSession,
   endSession,
+  loadSessionUser,
   requireAuth,
   requirePermission,
 } from "./auth.js";
 import { registerPosRoutes } from "./pos.js";
 import { andStoreScope, isStoreScoped, initStoreScope, storeScopeGuard, storeScopeSql } from "./store-scope.js";
+import { initProfiles, registerProfileRoutes } from "./profiles.js";
 import { initSupplierReturns, registerSupplierReturnRoutes } from "./supplier-returns.js";
 import { company, companyAddressLines, companyBankLine, companyLogoBuffer, initExtensions, registerExtensionRoutes, sendStockRequest } from "./extensions.js";
 import { consumeReservedActivityParts } from "./inventory.js";
@@ -77,7 +79,7 @@ app.use((req, res, next) => {
   next();
 });
 app.use(storeScopeGuard());
-app.use("/uploads", requireAuth, express.static(uploadDir));
+// Uploadede filer udleveres kun via /api/documents/:id/download (med adgangskontrol pr. sag)
 app.get("/api/health", async (_req, res) => {
   try {
     await query("SELECT 1");
@@ -1553,19 +1555,7 @@ app.post("/api/login", loginRateLimit, async (req, res) => {
   if (!user || !passwordValid(req.body.password || "", user.password_hash))
     return res.status(401).json({ error: "Forkert e-mail eller adgangskode" });
   await createSession(user.id, res);
-  const permissions = (
-    await query(
-      "SELECT permission FROM user_permissions WHERE user_id=$1 AND allowed",
-      [user.id],
-    )
-  ).rows.map((x) => x.permission);
-  res.json({
-    id: user.id,
-    name: user.name,
-    email: user.email,
-    role: user.role,
-    permissions,
-  });
+  res.json(await loadSessionUser(user.id));
 });
 app.post("/api/logout", async (req, res) => {
   await endSession(req, res);
@@ -5991,71 +5981,7 @@ app.get("/api/shipments/:id/label.pdf", requireAuth, async (req, res) => {
   res.sendFile(file);
 });
 
-app.get(
-  "/api/users/:id/permissions",
-  requireAuth,
-  requirePermission("users.manage"),
-  async (req, res) => {
-    const all = [
-      "activities.edit",
-      "inventory.adjust",
-      "inventory.manage",
-      "pos.sell",
-      "pos.refund",
-      "pos.close",
-      "pos.settings",
-      "templates.manage",
-      "finance.view",
-      "finance.manage",
-      "finance.settings",
-      "finance.reports",
-      "reports.view",
-      "settings.manage",
-      "users.manage",
-      "migration.manage",
-      "backup.manage",
-    ];
-    const r = await query(
-      "SELECT permission,allowed FROM user_permissions WHERE user_id=$1",
-      [Number(req.params.id)],
-    );
-    const map = Object.fromEntries(
-      r.rows.map((x) => [x.permission, x.allowed]),
-    );
-    res.json(
-      all.map((permission) => ({
-        permission,
-        allowed: map[permission] ?? false,
-      })),
-    );
-  },
-);
-app.put(
-  "/api/users/:id/permissions",
-  requireAuth,
-  requirePermission("users.manage"),
-  async (req, res) => {
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      await client.query("DELETE FROM user_permissions WHERE user_id=$1", [
-        Number(req.params.id),
-      ]);
-      for (const p of req.body.permissions || [])
-        await client.query(
-          "INSERT INTO user_permissions(user_id,permission,allowed) VALUES($1,$2,true)",
-          [Number(req.params.id), String(p)],
-        );
-      await client.query("COMMIT");
-      res.status(204).end();
-    } catch (e) {
-      await client.query("ROLLBACK");
-      throw e;
-    } finally {
-      client.release();
-    }
-  },
-);
+// Rettigheder pr. medarbejder: se server/profiles.ts
 
 const aiPolicy = {
   name: "CSM Kontrolagent",
@@ -7119,7 +7045,7 @@ app.get("/api/users", requireAuth, async (req, res) => {
   if (req.user!.role !== "admin")
     return res.status(403).json({ error: "Kun administratorer har adgang" });
   const r = await query(
-    "SELECT u.id,u.username,u.email,u.name,u.role,u.active,u.employment_start_date,u.employment_end_date,u.store_id,u.default_warehouse_id,u.warehouse_locked,u.store_scoped,s.name store_name,w.name warehouse_name FROM users u LEFT JOIN stores s ON s.id=u.store_id LEFT JOIN warehouses w ON w.id=u.default_warehouse_id ORDER BY u.active DESC,u.name",
+    "SELECT u.id,u.username,u.email,u.name,u.role,u.active,u.employment_start_date,u.employment_end_date,u.store_id,u.default_warehouse_id,u.warehouse_locked,u.store_scoped,u.profile_id,pp.name profile_name,s.name store_name,w.name warehouse_name FROM users u LEFT JOIN stores s ON s.id=u.store_id LEFT JOIN warehouses w ON w.id=u.default_warehouse_id LEFT JOIN permission_profiles pp ON pp.id=u.profile_id ORDER BY u.active DESC,u.name",
   );
   res.json(r.rows);
 });
@@ -7160,7 +7086,7 @@ app.post("/api/users", requireAuth, async (req, res) => {
     return res.status(400).json({ error: e.message });
   }
   const r = await query(
-    "INSERT INTO users(username,email,name,password_hash,role,store_id,default_warehouse_id,warehouse_locked,employment_start_date,store_scoped) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::date,CURRENT_DATE),$10) RETURNING id,username,email,name,role,active,employment_start_date,employment_end_date,store_id,default_warehouse_id,warehouse_locked,store_scoped",
+    "INSERT INTO users(username,email,name,password_hash,role,store_id,default_warehouse_id,warehouse_locked,employment_start_date,store_scoped,profile_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::date,CURRENT_DATE),$10,$11) RETURNING id,username,email,name,role,active,employment_start_date,employment_end_date,store_id,default_warehouse_id,warehouse_locked,store_scoped",
     [
       b.username,
       b.email,
@@ -7172,6 +7098,7 @@ app.post("/api/users", requireAuth, async (req, res) => {
       locked,
       b.employment_start_date || null,
       scoped,
+      Number(b.profile_id) || null,
     ],
   );
   res.status(201).json(r.rows[0]);
@@ -7227,6 +7154,7 @@ app.patch("/api/users/:id", requireAuth, async (req, res) => {
 });
 
 registerExtensionRoutes(app, { pdfBuffer, pdfTitle, canOperateWarehouse });
+registerProfileRoutes(app);
 registerSupplierReturnRoutes(app, { pdfBuffer, pdfTitle, canOperateWarehouse, hasPermission });
 registerPosRoutes(app);
 app.use(express.static(path.join(process.cwd(), "dist")));
@@ -7300,6 +7228,7 @@ async function processEconomicTransferQueue() {
 }
 
 initializeDatabase()
+  .then(() => initProfiles())
   .then(() => initStoreScope())
   .then(() => initExtensions())
   .then(() => initSupplierReturns())

@@ -7,6 +7,7 @@ ok(){ if eval "$2"; then echo "  OK   $1"; pass=$((pass+1)); else echo "  FEJL $
 code(){ local c=$1; shift; curl -s -o /tmp/body -w '%{http_code}' -H 'Content-Type: application/json' -b $c "$@"; }
 curl -s -c $S -H 'Content-Type: application/json' -X POST $B/api/login -d '{"login":"admin","password":"'"$CSM_ADMIN_PASSWORD"'"}' >/dev/null
 SUF=$RANDOM
+[ -n "$CSM_UPLOAD_DIR" ] && echo "PROBE-$SUF" > "$CSM_UPLOAD_DIR/.probe"
 WA=7; SA=$($PSQL "select store_id from warehouses where id=$WA")   # egen butik
 WB=3; SB=$($PSQL "select store_id from warehouses where id=$WB")   # anden butik
 new_case(){ code $S -X POST $B/api/activities -d "{\"task\":\"Butikstest $1\",\"intake_source\":\"Walk-in\",\"customer_name_snapshot\":\"Butik $1 $SUF\",\"product\":\"iPhone\",\"serial_number\":\"BT$1$SUF\",\"store_id\":$2}" >/dev/null; jq .id /tmp/body; }
@@ -45,6 +46,9 @@ r=$(code $T -X POST $B/api/logistics/close-scan/prepare -d "{\"activity_id\":$CB
 r=$(curl -s -o /tmp/pdf -w '%{http_code}' -b $T "$B/api/reports/activities.pdf"); ok "rapport virker for butiksbegrænset" '[ "$r" = 200 ] && head -c4 /tmp/pdf | grep -q %PDF' "$r"
 r=$(code $T -X POST $B/api/activities -d "{\"task\":\"Ny i egen\",\"intake_source\":\"Walk-in\",\"customer_name_snapshot\":\"Ny $SUF\",\"product\":\"iPad\",\"store_id\":$SB}"); NEW=$(jq .id /tmp/body)
 ok "ny sag lægges altid i egen butik" '[ "$r" = 201 ] && [ "$($PSQL "select store_id from activities where id=$NEW")" = "$SA" ]' "$(cat /tmp/body)"
+d=$(curl -s -b $T "$B/api/activities-serial-check?serial=BTB$SUF"); ok "dubletadvarsel: anden butiks sag uden nr. og kundedata" '[ "$(echo $d | jq ".open[0].other_store")" = true ] && [ "$(echo $d | jq ".open[0].id")" = null ] && [ "$(echo $d | jq ".open[0]|has(\"customer_name\")")" = false ]' "$d"
+d=$(curl -s -b $F "$B/api/activities-serial-check?serial=BTB$SUF"); ok "dubletadvarsel: frit stillet ser sagsnummer" '[ "$(echo $d | jq ".open[0].id")" = "$CB" ]' "$d"
+r=$(curl -s -b $T "$B/uploads/.probe"); ok "/uploads udleverer ikke filer direkte" '! echo "$r" | grep -q "PROBE-$SUF"' "$r"
 r=$(code $S -X PATCH $B/api/users/$U -d '{"store_scoped":false}'); ok "admin fjerner begrænsningen" '[ "$r" = 200 ] && [ "$(jq .store_scoped /tmp/body)" = false ]' "$(cat /tmp/body)"
 r=$(code $T $B/api/activities/$CB); ok "derefter kan sagen åbnes" '[ "$r" = 200 ]' "$r"
 ADM_STORE=$($PSQL "select coalesce(store_id::text,'NULL') from users where username='admin'")

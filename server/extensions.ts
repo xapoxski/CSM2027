@@ -3,7 +3,7 @@
 import type { Express } from "express";
 import { pool, query, passwordHash, passwordValid } from "./db.js";
 import { requireAuth, requirePermission, sessionDigest } from "./auth.js";
-import { andStoreScope } from "./store-scope.js";
+import { andStoreScope, storeScopeSql } from "./store-scope.js";
 
 // ---------------------------------------------------------------------------
 // Firmaoplysninger
@@ -326,16 +326,21 @@ export function registerExtensionRoutes(app: Express, helpers: PdfHelpers) {
   app.get("/api/activities-serial-check", requireAuth, async (req, res) => {
     const serial = String(req.query.serial || "").replace(/[\s-]/g, "").toUpperCase();
     if (serial.length < 5) return res.json({ open: [], recent: [] });
+    // Sager i andre butikker (for butiksbegrænsede medarbejdere) vises kun som "anden butik" uden kundedata
     const r = await query(
       `SELECT a.id,a.status,a.closed,a.closed_at,a.created_at,a.vendor,a.product,a.close_code,
-              COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ukendt kunde') customer_name
-       FROM activities a LEFT JOIN customers c ON c.id=a.customer_id
+              COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ukendt kunde') customer_name,
+              st.name store_name, (${storeScopeSql(req.user) || "true"}) visible
+       FROM activities a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN stores st ON st.id=COALESCE(a.store_id,a.intake_store_id)
        WHERE upper(regexp_replace(COALESCE(a.serial_number,''),'[\\s-]','','g'))=$1
          AND (NOT a.closed OR a.closed_at > now() - interval '90 days')
        ORDER BY a.closed, a.created_at DESC LIMIT 20`,
       [serial],
     );
-    res.json({ open: r.rows.filter((x: any) => !x.closed), recent: r.rows.filter((x: any) => x.closed) });
+    const rows = r.rows.map((x: any) =>
+      x.visible ? x : { id: null, other_store: true, store_name: x.store_name || "anden butik", status: x.status, closed: x.closed, closed_at: x.closed_at, vendor: x.vendor, product: x.product },
+    );
+    res.json({ open: rows.filter((x: any) => !x.closed), recent: rows.filter((x: any) => x.closed) });
   });
 }
 

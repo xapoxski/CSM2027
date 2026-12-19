@@ -22,10 +22,12 @@
 > | Fejlrettelse | Oprettelse af forsendelse fejlede altid ("status is not defined") – rettet. |
 > | `Warehouse/PartReturns*.aspx`, `EngineerPartReturns.aspx`, Excel "returdele uden kreditnota" | **Indført** som Lagre › Leverandørretur (RMA): DOA/WPIB-dele fra sager foreslås automatisk, lagervarer kan sendes retur med årsag; kladde → afsendt (lageret reguleres, sagen får en note) → delvist krediteret/krediteret eller afvist (evt. tilbage på lager). Returseddel-PDF og rapporten "Returdele uden kreditnota". Kostpris og beløb kun med økonomiadgang. |
 > | Rettigheder pr. butik (`Users`/`*ProfileAccess`) | **Indført**: "Kun egen butiks sager" pr. medarbejder (Indstillinger › Brugere › Butik og lager). Begrænser lister, sagsoversigt, overblik, historik, reservedelslister, fakturaliste, logistik, rapporter og Luk sager-scanneren; direkte adgang til sagen og dens dele, tilbud, dokumenter, forsendelser og fakturaer afvises (404). Sager uden butik og egne ansvarlige sager er altid synlige; nye sager lægges i egen butik. Gælder ikke administratorer/revisorer. |
+> | Rettighedsprofiler (`*ProfileAccess`, menuadgang) | **Indført** under Indstillinger › Rettighedsprofiler: navngivne profiler med rettigheder og synlige menupunkter (fire standardprofiler: Butiksmedarbejder, Tekniker, Lager og logistik, Økonomi). Medarbejderens rettigheder = profil + egne tilføjelser; rettighedsdialogen viser danske navne grupperet og markerer, hvad der kommer fra profilen. Ændringer slår igennem med det samme. Menupunkter skjules kun i menuen – data beskyttes af rettighederne og "Kun egen butiks sager". |
+> | Sikkerhed | Den åbne `/uploads`-rute er fjernet (filer hentes kun via sagens dokumenter med adgangskontrol). Dubletadvarslen viser kun "sag i anden butik" uden sagsnr./kunde for butiksbegrænsede medarbejdere. |
 >
 > Fortsat bevidst udeladt: Apple GSX/FMI, Fujitsu FSC/WCM/Adler, Xerox, ScalePoint, Kunde-/KF-forsikringssærflows (Tryg 6000/5823, aldersafskrivning) og intranetdelen (medarbejderfotos, månedens medarbejder, SMS). Produktionsdata kan først migreres, når der er adgang til den aktive SQL Server – de fundne scripts indeholder kun skema.
 >
-> Accepttest: `bash scripts/acceptance/run-all.sh` (200 kontroller mod en kørende testinstallation).
+> Accepttest: `bash scripts/acceptance/run-all.sh` (224 kontroller mod en kørende testinstallation).
 
 Audit udført 26. august 2026 ud fra alle produktionsrelevante `.aspx`-sider og deres code-behind i `WebSiteKopi/CSM`, API/datamodel i den nye løsning samt en skrivebeskyttet browsergennemgang af alle nye menuer og aktivitetsfaner.
 
