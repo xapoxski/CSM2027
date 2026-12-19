@@ -383,8 +383,9 @@ function Sidebar({
         )}
       </nav>
       <div className="system-credit">
-        <span>Rettigheder og udvikling af system</span>
-        <b>Winther-IT</b>
+        <span>
+          Rettigheder og udvikling af system - <b>Winther-IT</b>
+        </span>
       </div>
       <div className="sidebar-foot">
         <button className="profile">
