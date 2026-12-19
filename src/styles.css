@@ -92,3 +92,4 @@
 .logistics-filters{grid-template-columns:repeat(3,1fr)!important}
 .logistics-search{display:flex;gap:10px;padding:0 25px 18px}
 .logistics-search input{flex:1;font-size:16px;padding:11px 14px}
+.transfer-hint{grid-column:1/-1;margin:0;color:#475569;font-size:13px;background:#f1f5f9;border-radius:10px;padding:10px 12px}

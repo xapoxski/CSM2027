@@ -5895,7 +5895,7 @@ function WarehousesPage({
     [creating, setCreating] = useState(false),
     [creatingStore, setCreatingStore] = useState(false),
     [moving, setMoving] = useState(false),
-    [requesting, setRequesting] = useState(false),
+    [requesting, setRequesting] = useState<false | "request" | "send">(false),
     [error, setError] = useState("");
   const load = async () => {
     try {
@@ -5949,12 +5949,12 @@ function WarehousesPage({
         warehouses: warehouses.filter((w) => w.store_id === s.id),
       }))
       .filter((s) => s.warehouses.length);
-  async function decide(id: number, action: "approve" | "reject") {
+  async function decide(id: number, action: "approve" | "reject" | "receive" | "cancel", extra: any = {}) {
     setError("");
     try {
       await api(`/stock-requests/${id}/action`, {
         method: "POST",
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, ...extra }),
       });
       await load();
       if (selected) {
@@ -5981,8 +5981,16 @@ function WarehousesPage({
           </p>
         </div>
         <div className="row-actions">
-          <Button kind="secondary" onClick={() => setRequesting(true)}>
+          <Button kind="secondary" onClick={() => setRequesting("request")}>
             Anmod om del
+          </Button>
+          <Button
+            kind="secondary"
+            disabled={!canMove}
+            onClick={() => setRequesting("send")}
+          >
+            <Truck />
+            Send varer
           </Button>
           <Button
             kind="secondary"
@@ -6231,12 +6239,17 @@ function WarehousesPage({
       <section className="card activity-card stock-requests">
         <div className="card-head">
           <div>
-            <h2>Interne lageranmodninger</h2>
-            <p>Anmodninger godkendes af den butik, som afgiver varen.</p>
+            <h2>Overførsler og lageranmodninger</h2>
+            <p>Anmodninger godkendes af den butik, som afgiver varen. Afsendte varer står som undervejs, til den modtagende butik kvitterer.</p>
           </div>
-          <Badge tone="amber">
-            {requests.filter((r) => r.status === "Afventer").length} afventer
-          </Badge>
+          <span className="row-actions">
+            <Badge tone="amber">
+              {requests.filter((r) => r.status === "Afventer").length} afventer
+            </Badge>
+            <Badge tone="blue">
+              {requests.filter((r) => r.status === "Afsendt").length} undervejs
+            </Badge>
+          </span>
         </div>
         <div className="table-wrap">
           <table>
@@ -6272,15 +6285,22 @@ function WarehousesPage({
                   <td>
                     <Badge
                       tone={
-                        r.status === "Overført"
+                        r.status === "Overført" || r.status === "Modtaget"
                           ? "green"
                           : r.status === "Afvist"
                             ? "red"
-                            : "amber"
+                            : r.status === "Afsendt"
+                              ? "blue"
+                              : r.status === "Annulleret"
+                                ? "gray"
+                                : "amber"
                       }
                     >
-                      {r.status}
+                      {r.status === "Afsendt" ? "Undervejs" : r.status}
                     </Badge>
+                    {r.shipped_at && <small>Afsendt {date(r.shipped_at)}{r.carrier_reference ? ` · ${r.carrier_reference}` : ""}</small>}
+                    {r.received_at && <small>Modtaget {date(r.received_at)}{r.quantity_received !== null && r.quantity_received !== r.quantity ? ` · ${r.quantity_received} af ${r.quantity}` : ""}</small>}
+                    {r.receive_note && <small>{r.receive_note}</small>}
                   </td>
                   <td className="row-actions">
                     {r.can_decide && (
@@ -6289,7 +6309,7 @@ function WarehousesPage({
                           kind="secondary"
                           onClick={() => decide(r.id, "approve")}
                         >
-                          Godkend
+                          Godkend og send
                         </Button>
                         <Button
                           kind="ghost"
@@ -6298,6 +6318,28 @@ function WarehousesPage({
                           Afvis
                         </Button>
                       </>
+                    )}
+                    {r.can_receive && (
+                      <Button
+                        kind="secondary"
+                        onClick={() => {
+                          const v = window.prompt(`Antal modtaget af ${r.quantity} stk. ${r.part_number}`, String(r.quantity));
+                          if (v !== null) decide(r.id, "receive", { quantity_received: Number(v) });
+                        }}
+                      >
+                        Modtag
+                      </Button>
+                    )}
+                    {r.can_cancel && (
+                      <Button
+                        kind="ghost"
+                        onClick={() => {
+                          if (window.confirm(r.status === "Afsendt" ? "Annullér overførslen? Varerne lægges tilbage på det afgivende lager." : "Annullér anmodningen?"))
+                            decide(r.id, "cancel");
+                        }}
+                      >
+                        Annullér
+                      </Button>
                     )}
                   </td>
                 </tr>
@@ -6353,6 +6395,7 @@ function WarehousesPage({
       )}
       {requesting && (
         <StockRequestDialog
+          mode={requesting}
           warehouses={warehouses}
           parts={parts}
           inventory={allStock}
@@ -6799,6 +6842,7 @@ function StoreDialog({
 }
 
 function StockRequestDialog({
+  mode = "request",
   warehouses,
   parts,
   inventory,
@@ -6806,6 +6850,7 @@ function StockRequestDialog({
   close,
   saved,
 }: {
+  mode?: "request" | "send";
   warehouses: any[];
   parts: any[];
   inventory: any[];
@@ -6816,9 +6861,15 @@ function StockRequestDialog({
   const own =
       warehouses.find((w) => w.id === context.default_warehouse_id) ||
       warehouses.find((w) => w.is_own),
-    [f, setF] = useState<any>({ quantity: 1, to_warehouse_id: own?.id || "" }),
+    sending = mode === "send",
+    [f, setF] = useState<any>(
+      sending
+        ? { quantity: 1, from_warehouse_id: own?.can_operate ? own.id : "", to_warehouse_id: "", direct_send: true }
+        : { quantity: 1, to_warehouse_id: own?.id || "" },
+    ),
     [error, setError] = useState("");
   const sources = warehouses
+    .filter((w) => !sending || w.can_operate)
     .map((w) => ({
       ...w,
       available: Number(
@@ -6833,7 +6884,7 @@ function StockRequestDialog({
   async function submit(e: FormEvent) {
     e.preventDefault();
     try {
-      await api("/stock-requests", { method: "POST", body: JSON.stringify(f) });
+      await api("/stock-requests", { method: "POST", body: JSON.stringify({ ...f, direct_send: sending }) });
       saved();
     } catch (e: any) {
       setError(e.message);
@@ -6845,7 +6896,7 @@ function StockRequestDialog({
         <div className="modal-head">
           <div>
             <span className="kicker">INTERN OVERFØRSEL</span>
-            <h2>Anmod en anden butik om en del</h2>
+            <h2>{sending ? "Send varer til en anden butik" : "Anmod en anden butik om en del"}</h2>
           </div>
           <button type="button" onClick={close}>
             <X />
@@ -6860,7 +6911,7 @@ function StockRequestDialog({
                 setF({
                   ...f,
                   part_catalog_id: Number(e.target.value),
-                  from_warehouse_id: "",
+                  from_warehouse_id: sending ? f.from_warehouse_id : "",
                 })
               }
             >
@@ -6896,7 +6947,7 @@ function StockRequestDialog({
           <Field label="Til lager">
             <select
               required
-              disabled={context.warehouse_locked}
+              disabled={context.warehouse_locked && !sending}
               value={f.to_warehouse_id || ""}
               onChange={(e) =>
                 setF({ ...f, to_warehouse_id: Number(e.target.value) })
@@ -6904,7 +6955,7 @@ function StockRequestDialog({
             >
               <option value="">Vælg modtagende lager…</option>
               {warehouses
-                .filter((w) => !context.warehouse_locked || w.is_own)
+                .filter((w) => (sending ? w.id !== Number(f.from_warehouse_id) : !context.warehouse_locked || w.is_own))
                 .map((w) => (
                   <option key={w.id} value={w.id}>
                     {w.store_name} · {w.name}
@@ -6925,13 +6976,27 @@ function StockRequestDialog({
               onChange={(e) => setF({ ...f, quantity: Number(e.target.value) })}
             />
           </Field>
+          {sending && (
+            <Field label="Fragt-/kollireference (valgfri)" wide>
+              <input
+                value={f.carrier_reference || ""}
+                onChange={(e) => setF({ ...f, carrier_reference: e.target.value })}
+                placeholder="Fx trackingnummer eller intern kurer"
+              />
+            </Field>
+          )}
           <Field label="Note" wide>
             <textarea
               value={f.note || ""}
               onChange={(e) => setF({ ...f, note: e.target.value })}
-              placeholder="Fx hvilken aktivitet delen skal bruges til"
+              placeholder={sending ? "Fx årsag til overførslen" : "Fx hvilken aktivitet delen skal bruges til"}
             />
           </Field>
+          {sending && (
+            <p className="transfer-hint">
+              Varerne trækkes fra dit lager nu og står som <b>undervejs</b>, indtil den modtagende butik kvitterer for modtagelsen.
+            </p>
+          )}
         </div>
         {error && (
           <div className="error">
@@ -6943,7 +7008,7 @@ function StockRequestDialog({
           <Button type="button" kind="ghost" onClick={close}>
             Annuller
           </Button>
-          <Button>Send anmodning</Button>
+          <Button>{sending ? "Send varer" : "Send anmodning"}</Button>
         </div>
       </form>
     </div>

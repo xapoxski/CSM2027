@@ -5629,6 +5629,12 @@ app.get("/api/stock-requests", requireAuth, async (req, res) => {
       can_decide:
         x.status === "Afventer" &&
         canOperateWarehouse(req.user, x.from_warehouse_id),
+      can_receive:
+        x.status === "Afsendt" &&
+        canOperateWarehouse(req.user, x.to_warehouse_id),
+      can_cancel:
+        (x.status === "Afsendt" && canOperateWarehouse(req.user, x.from_warehouse_id)) ||
+        (x.status === "Afventer" && (x.requested_by === req.user!.id || canOperateWarehouse(req.user, x.from_warehouse_id))),
     })),
   );
 });
@@ -5636,7 +5642,7 @@ app.post("/api/stock-requests", requireAuth, async (req, res) => {
   const b = req.body,
     qty = Number(b.quantity),
     from = Number(b.from_warehouse_id),
-    to = req.user!.warehouse_locked
+    to = req.user!.warehouse_locked && !b.direct_send
       ? Number(req.user!.default_warehouse_id)
       : Number(b.to_warehouse_id);
   if (!Number.isInteger(qty) || qty < 1)
@@ -5659,83 +5665,128 @@ app.post("/api/stock-requests", requireAuth, async (req, res) => {
     return res
       .status(400)
       .json({ error: "Det valgte lager har ikke nok tilgængelige varer" });
-  const seq = await query("SELECT nextval('stock_requests_id_seq')::int id"),
-    id = seq.rows[0].id,
-    number = `LA-${new Date().getFullYear()}-${String(id).padStart(6, "0")}`;
-  const r = await query(
-    "INSERT INTO stock_requests(id,request_number,part_catalog_id,from_warehouse_id,to_warehouse_id,quantity,note,requested_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
-    [
-      id,
-      number,
-      Number(b.part_catalog_id),
-      from,
-      to,
-      qty,
-      b.note || null,
-      req.user!.id,
-    ],
-  );
-  res.status(201).json(r.rows[0]);
+  const direct = !!b.direct_send;
+  if (direct && !canOperateWarehouse(req.user, from))
+    return res.status(403).json({ error: "Du kan kun sende varer direkte fra dit eget lager" });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const seq = await client.query("SELECT nextval('stock_requests_id_seq')::int id"),
+      id = seq.rows[0].id,
+      number = `${direct ? "OV" : "LA"}-${new Date().getFullYear()}-${String(id).padStart(6, "0")}`;
+    const r = await client.query(
+      "INSERT INTO stock_requests(id,request_number,part_catalog_id,from_warehouse_id,to_warehouse_id,quantity,note,requested_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
+      [id, number, Number(b.part_catalog_id), from, to, qty, b.note || null, req.user!.id],
+    );
+    if (direct) await sendStockRequest(client, r.rows[0], req.user!.id, String(b.carrier_reference || "").trim() || null);
+    await client.query("COMMIT");
+    res.status(201).json((await query("SELECT * FROM stock_requests WHERE id=$1", [id])).rows[0]);
+  } catch (e: any) {
+    await client.query("ROLLBACK");
+    res.status(400).json({ error: e.message });
+  } finally {
+    client.release();
+  }
 });
+// Overførsel mellem lagre/butikker i to trin: Afsendt (undervejs) -> Modtaget
+async function sendStockRequest(client: any, request: any, userId: number, carrierRef: string | null) {
+  const tracking = await client.query("SELECT tracking_mode FROM part_catalog WHERE id=$1", [request.part_catalog_id]);
+  if (tracking.rows[0]?.tracking_mode && tracking.rows[0].tracking_mode !== "Ingen")
+    throw new Error("Sporbare varer (IMEI/serienr.) flyttes via lageroptælling eller leverandørmodtagelse, så enhedshistorikken bevares");
+  const stock = await client.query(
+    "SELECT quantity-reserved_quantity available FROM warehouse_stock WHERE warehouse_id=$1 AND part_catalog_id=$2 FOR UPDATE",
+    [request.from_warehouse_id, request.part_catalog_id],
+  );
+  if (!stock.rowCount || Number(stock.rows[0].available) < Number(request.quantity))
+    throw new Error("Der er ikke længere nok varer på det afgivende lager");
+  await client.query(
+    "UPDATE warehouse_stock SET quantity=quantity-$1,updated_at=now() WHERE warehouse_id=$2 AND part_catalog_id=$3",
+    [request.quantity, request.from_warehouse_id, request.part_catalog_id],
+  );
+  const to = (await client.query("SELECT name FROM warehouses WHERE id=$1", [request.to_warehouse_id])).rows[0];
+  await client.query(
+    "INSERT INTO inventory_transactions(part_catalog_id,from_warehouse_id,transaction_type,quantity,reason_code,reference,note,created_by) VALUES($1,$2,'overførsel',$3,$4,$5,$6,$7)",
+    [request.part_catalog_id, request.from_warehouse_id, request.quantity, `Afsendt – undervejs til ${to?.name || "andet lager"}`, request.request_number, request.note, userId],
+  );
+  await client.query(
+    "UPDATE part_catalog SET stock_quantity=(SELECT COALESCE(sum(quantity),0) FROM warehouse_stock WHERE part_catalog_id=$1),updated_at=now() WHERE id=$1",
+    [request.part_catalog_id],
+  );
+  await client.query(
+    "UPDATE stock_requests SET status='Afsendt',decided_by=COALESCE(decided_by,$1),decided_at=COALESCE(decided_at,now()),shipped_by=$1,shipped_at=now(),carrier_reference=$2,updated_at=now() WHERE id=$3",
+    [userId, carrierRef, request.id],
+  );
+}
 app.post("/api/stock-requests/:id/action", requireAuth, async (req, res) => {
   const action = String(req.body.action || "");
-  if (!["approve", "reject"].includes(action))
+  if (!["approve", "send", "reject", "receive", "cancel"].includes(action))
     return res.status(400).json({ error: "Ukendt handling" });
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const found = await client.query(
-      "SELECT * FROM stock_requests WHERE id=$1 FOR UPDATE",
-      [Number(req.params.id)],
-    );
-    if (!found.rowCount || found.rows[0].status !== "Afventer")
-      throw new Error("Anmodningen er allerede behandlet");
+    const found = await client.query("SELECT * FROM stock_requests WHERE id=$1 FOR UPDATE", [Number(req.params.id) || 0]);
+    if (!found.rowCount) throw new Error("Anmodningen findes ikke");
     const request = found.rows[0];
-    if (!canOperateWarehouse(req.user, request.from_warehouse_id))
-      throw new Error("Kun den afgivende butik kan behandle anmodningen");
-    if (action === "reject") {
+    if (action === "approve" || action === "send" || action === "reject") {
+      if (request.status !== "Afventer") throw new Error("Anmodningen er allerede behandlet");
+      if (!canOperateWarehouse(req.user, request.from_warehouse_id))
+        throw new Error("Kun den afgivende butik kan behandle anmodningen");
+      if (action === "reject")
+        await client.query(
+          "UPDATE stock_requests SET status='Afvist',decided_by=$1,decided_at=now(),receive_note=$2,updated_at=now() WHERE id=$3",
+          [req.user!.id, String(req.body.note || "").trim() || null, request.id],
+        );
+      else await sendStockRequest(client, request, req.user!.id, String(req.body.carrier_reference || "").trim() || null);
+    } else if (action === "receive") {
+      if (request.status !== "Afsendt") throw new Error("Kun afsendte overførsler kan modtages");
+      if (!canOperateWarehouse(req.user, request.to_warehouse_id))
+        throw new Error("Kun den modtagende butik kan kvittere for modtagelsen");
+      const received = req.body.quantity_received === undefined || req.body.quantity_received === "" ? Number(request.quantity) : Number(req.body.quantity_received);
+      if (!Number.isInteger(received) || received < 0 || received > Number(request.quantity))
+        throw new Error(`Modtaget antal skal være mellem 0 og ${request.quantity}`);
+      const from = (await client.query("SELECT name FROM warehouses WHERE id=$1", [request.from_warehouse_id])).rows[0];
+      if (received > 0) {
+        await client.query(
+          "INSERT INTO warehouse_stock(warehouse_id,part_catalog_id,quantity) VALUES($1,$2,$3) ON CONFLICT(warehouse_id,part_catalog_id) DO UPDATE SET quantity=warehouse_stock.quantity+$3,updated_at=now()",
+          [request.to_warehouse_id, request.part_catalog_id, received],
+        );
+        await client.query(
+          "INSERT INTO inventory_transactions(part_catalog_id,to_warehouse_id,transaction_type,quantity,reason_code,reference,note,created_by) VALUES($1,$2,'overførsel',$3,$4,$5,$6,$7)",
+          [request.part_catalog_id, request.to_warehouse_id, received, `Modtaget fra ${from?.name || "andet lager"}`, request.request_number, request.note, req.user!.id],
+        );
+      }
+      const diff = Number(request.quantity) - received;
+      const note = [String(req.body.note || "").trim(), diff ? `Difference: ${diff} stk. mangler ved modtagelse` : ""].filter(Boolean).join(" · ") || null;
       await client.query(
-        "UPDATE stock_requests SET status='Afvist',decided_by=$1,decided_at=now(),updated_at=now() WHERE id=$2",
-        [req.user!.id, request.id],
-      );
-    } else {
-      const stock = await client.query(
-        "SELECT quantity-reserved_quantity available FROM warehouse_stock WHERE warehouse_id=$1 AND part_catalog_id=$2 FOR UPDATE",
-        [request.from_warehouse_id, request.part_catalog_id],
-      );
-      if (
-        !stock.rowCount ||
-        Number(stock.rows[0].available) < Number(request.quantity)
-      )
-        throw new Error("Der er ikke længere nok varer på det afgivende lager");
-      await client.query(
-        "UPDATE warehouse_stock SET quantity=quantity-$1,updated_at=now() WHERE warehouse_id=$2 AND part_catalog_id=$3",
-        [request.quantity, request.from_warehouse_id, request.part_catalog_id],
-      );
-      await client.query(
-        "INSERT INTO warehouse_stock(warehouse_id,part_catalog_id,quantity) VALUES($1,$2,$3) ON CONFLICT(warehouse_id,part_catalog_id) DO UPDATE SET quantity=warehouse_stock.quantity+$3,updated_at=now()",
-        [request.to_warehouse_id, request.part_catalog_id, request.quantity],
-      );
-      await client.query(
-        "INSERT INTO inventory_transactions(part_catalog_id,from_warehouse_id,to_warehouse_id,transaction_type,quantity,reason_code,reference,note,created_by) VALUES($1,$2,$3,'overførsel',$4,'Intern anmodning',$5,$6,$7)",
-        [
-          request.part_catalog_id,
-          request.from_warehouse_id,
-          request.to_warehouse_id,
-          request.quantity,
-          request.request_number,
-          request.note,
-          req.user!.id,
-        ],
+        "UPDATE stock_requests SET status='Modtaget',received_by=$1,received_at=now(),quantity_received=$2,receive_note=$3,updated_at=now() WHERE id=$4",
+        [req.user!.id, received, note, request.id],
       );
       await client.query(
         "UPDATE part_catalog SET stock_quantity=(SELECT COALESCE(sum(quantity),0) FROM warehouse_stock WHERE part_catalog_id=$1),updated_at=now() WHERE id=$1",
         [request.part_catalog_id],
       );
-      await client.query(
-        "UPDATE stock_requests SET status='Overført',decided_by=$1,decided_at=now(),updated_at=now() WHERE id=$2",
-        [req.user!.id, request.id],
-      );
+    } else {
+      // cancel
+      if (request.status === "Afventer") {
+        if (request.requested_by !== req.user!.id && !canOperateWarehouse(req.user, request.from_warehouse_id))
+          throw new Error("Kun den, der har anmodet, eller den afgivende butik kan annullere");
+      } else if (request.status === "Afsendt") {
+        if (!canOperateWarehouse(req.user, request.from_warehouse_id))
+          throw new Error("Kun den afgivende butik kan annullere en afsendt overførsel");
+        await client.query(
+          "INSERT INTO warehouse_stock(warehouse_id,part_catalog_id,quantity) VALUES($1,$2,$3) ON CONFLICT(warehouse_id,part_catalog_id) DO UPDATE SET quantity=warehouse_stock.quantity+$3,updated_at=now()",
+          [request.from_warehouse_id, request.part_catalog_id, request.quantity],
+        );
+        await client.query(
+          "INSERT INTO inventory_transactions(part_catalog_id,to_warehouse_id,transaction_type,quantity,reason_code,reference,note,created_by) VALUES($1,$2,'overførsel',$3,'Overførsel annulleret – retur',$4,$5,$6)",
+          [request.part_catalog_id, request.from_warehouse_id, request.quantity, request.request_number, request.note, req.user!.id],
+        );
+        await client.query(
+          "UPDATE part_catalog SET stock_quantity=(SELECT COALESCE(sum(quantity),0) FROM warehouse_stock WHERE part_catalog_id=$1),updated_at=now() WHERE id=$1",
+          [request.part_catalog_id],
+        );
+      } else throw new Error("Overførslen kan ikke annulleres");
+      await client.query("UPDATE stock_requests SET status='Annulleret',updated_at=now() WHERE id=$1", [request.id]);
     }
     await client.query("COMMIT");
     res.json({ ok: true });

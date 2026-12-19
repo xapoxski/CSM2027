@@ -434,3 +434,11 @@ CREATE INDEX IF NOT EXISTS idx_shipments_activity ON shipments(activity_id,creat
 CREATE INDEX IF NOT EXISTS idx_ai_findings_status ON ai_findings(status,severity,last_seen_at DESC);
 CREATE INDEX IF NOT EXISTS idx_pos_sales_register_completed ON pos_sales(register_id,completed_at DESC);
 CREATE INDEX IF NOT EXISTS idx_pos_journal_created ON pos_journal(created_at,id);
+-- Overførsler mellem butikker: undervejs/modtaget
+ALTER TABLE stock_requests ADD COLUMN IF NOT EXISTS shipped_by INTEGER REFERENCES users(id);
+ALTER TABLE stock_requests ADD COLUMN IF NOT EXISTS shipped_at TIMESTAMPTZ;
+ALTER TABLE stock_requests ADD COLUMN IF NOT EXISTS received_by INTEGER REFERENCES users(id);
+ALTER TABLE stock_requests ADD COLUMN IF NOT EXISTS received_at TIMESTAMPTZ;
+ALTER TABLE stock_requests ADD COLUMN IF NOT EXISTS quantity_received INTEGER;
+ALTER TABLE stock_requests ADD COLUMN IF NOT EXISTS carrier_reference TEXT;
+ALTER TABLE stock_requests ADD COLUMN IF NOT EXISTS receive_note TEXT;
