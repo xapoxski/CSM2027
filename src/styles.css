@@ -144,3 +144,6 @@ tr.vankit-low td:nth-child(2){color:#b45309;font-weight:700}
 .vankit-actions{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 25px 20px;flex-wrap:wrap}
 .vankit-add{display:flex;gap:8px;align-items:center}
 .vankit-add select{border:1px solid #d5dde6;border-radius:8px;padding:8px 10px;font:inherit;min-width:300px}
+.saved-searches{display:flex;gap:8px;align-items:center;padding:12px 22px 0;flex-wrap:wrap}
+.saved-searches select{border:1px solid #d5dde6;border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;min-width:260px;background:#fff}
+.saved-searches-error{color:#b91c1c}

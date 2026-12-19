@@ -120,6 +120,11 @@ export async function initExtensions() {
       valid_from DATE NOT NULL DEFAULT CURRENT_DATE, valid_to DATE,
       created_by INTEGER REFERENCES users(id), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+    CREATE TABLE IF NOT EXISTS saved_searches (
+      id SERIAL PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      name TEXT NOT NULL, payload JSONB NOT NULL DEFAULT '{}', shared BOOLEAN NOT NULL DEFAULT false,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
     CREATE TABLE IF NOT EXISTS bulletin_reads (
       bulletin_id INTEGER NOT NULL REFERENCES bulletins(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       read_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (bulletin_id, user_id)
@@ -266,6 +271,27 @@ export function registerExtensionRoutes(app: Express, helpers: PdfHelpers) {
   registerTroubleshootingRoutes(app);
   registerBulletinRoutes(app);
   registerVanKitRoutes(app, helpers);
+  // Gemte søgninger i aktivitetslisten (egne + delte)
+  app.get("/api/saved-searches", requireAuth, async (req, res) => {
+    res.json((await query(
+      "SELECT s.id,s.name,s.payload,s.shared,s.user_id,u.name owner_name,(s.user_id=$1) mine FROM saved_searches s JOIN users u ON u.id=s.user_id WHERE s.user_id=$1 OR s.shared ORDER BY (s.user_id=$1) DESC,s.name",
+      [req.user!.id])).rows);
+  });
+  app.post("/api/saved-searches", requireAuth, async (req, res) => {
+    const name = str(req.body.name, 80);
+    if (!name) return res.status(400).json({ error: "Giv søgningen et navn" });
+    const payload = req.body.payload && typeof req.body.payload === "object" ? req.body.payload : {};
+    if (JSON.stringify(payload).length > 5000) return res.status(400).json({ error: "Søgningen er for stor" });
+    if ((await query("SELECT count(*)::int n FROM saved_searches WHERE user_id=$1", [req.user!.id])).rows[0].n >= 50)
+      return res.status(400).json({ error: "Du kan højst gemme 50 søgninger" });
+    const r = await query("INSERT INTO saved_searches(user_id,name,payload,shared) VALUES($1,$2,$3,$4) RETURNING *", [req.user!.id, name, JSON.stringify(payload), !!req.body.shared]);
+    res.status(201).json(r.rows[0]);
+  });
+  app.delete("/api/saved-searches/:id", requireAuth, async (req, res) => {
+    const r = await query("DELETE FROM saved_searches WHERE id=$1 AND (user_id=$2 OR $3) RETURNING id", [validId(req.params.id), req.user!.id, req.user!.role === "admin"]);
+    if (!r.rowCount) return res.status(404).json({ error: "Søgningen findes ikke eller tilhører en anden" });
+    res.status(204).end();
+  });
 
   // Dubletadvarsel ved oprettelse: åbne sager og sager lukket inden for 90 dage med samme serienr./IMEI
   app.get("/api/activities-serial-check", requireAuth, async (req, res) => {

@@ -51,7 +51,7 @@ import {
 import { api, date, money } from "./api";
 import type { Activity, Lookups, User } from "./types";
 import PosPage from "./PosPage";
-import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, TroubleshootingPanel, TroubleshootingSettings, BulletinBoard, BulletinSettings, VanKitPanel, companyNameSync } from "./Extensions";
+import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, TroubleshootingPanel, TroubleshootingSettings, BulletinBoard, BulletinSettings, VanKitPanel, SavedSearches, companyNameSync } from "./Extensions";
 import { PartnerPortalPage, PublicIntakePage, PublicPhotoUploadPage, PublicQuoteResponsePage } from "./ExternalPortals";
 
 type Page =
@@ -1275,6 +1275,14 @@ function Activities({
         </Button>
       </div>
       <section className="card activity-card">
+        <SavedSearches
+          current={{ search, filters }}
+          apply={(p) => {
+            setSearch(p.search || "");
+            setFilters({ ...empty, ...(p.filters || {}) });
+            if (p.filters && Object.entries(p.filters).some(([k, v]) => !["closed_state", "sort", "direction", "date_field"].includes(k) && v)) setAdvanced(true);
+          }}
+        />
         <div className="filters">
           <label>
             <Search />

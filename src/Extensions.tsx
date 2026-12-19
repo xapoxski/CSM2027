@@ -1344,3 +1344,70 @@ export function VanKitPanel({ canManage }: { canManage: boolean }) {
     </section>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Gemte søgninger
+// ---------------------------------------------------------------------------
+export function SavedSearches({ current, apply }: { current: any; apply: (payload: any) => void }) {
+  const [items, setItems] = useState<any[]>([]),
+    [sel, setSel] = useState(""),
+    [error, setError] = useState("");
+  const load = () => api<any[]>("/saved-searches").then(setItems).catch(() => {});
+  useEffect(() => {
+    void load();
+  }, []);
+  async function save() {
+    const name = window.prompt("Navn på søgningen (fx 'Mine åbne Apple-sager')");
+    if (!name?.trim()) return;
+    const shared = window.confirm("Skal søgningen deles med dine kollegaer?\n\nOK = delt · Annuller = kun dig");
+    try {
+      const r = await api<any>("/saved-searches", { method: "POST", body: JSON.stringify({ name, payload: current, shared }) });
+      await load();
+      setSel(String(r.id));
+      setError("");
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
+  async function remove() {
+    const it = items.find((x) => String(x.id) === sel);
+    if (!it || !window.confirm(`Slet den gemte søgning "${it.name}"?`)) return;
+    try {
+      await api(`/saved-searches/${it.id}`, { method: "DELETE" });
+      setSel("");
+      await load();
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
+  const chosen = items.find((x) => String(x.id) === sel);
+  return (
+    <div className="saved-searches">
+      <select
+        value={sel}
+        onChange={(e) => {
+          setSel(e.target.value);
+          const it = items.find((x) => String(x.id) === e.target.value);
+          if (it) apply(it.payload);
+        }}
+      >
+        <option value="">Gemte søgninger…</option>
+        {items.map((x) => (
+          <option key={x.id} value={x.id}>
+            {x.name}
+            {x.mine ? (x.shared ? " (delt)" : "") : ` · ${x.owner_name}`}
+          </option>
+        ))}
+      </select>
+      <XButton kind="ghost" type="button" onClick={save}>
+        Gem søgning
+      </XButton>
+      {chosen && (chosen.mine || false) && (
+        <XButton kind="ghost" type="button" onClick={remove}>
+          Slet
+        </XButton>
+      )}
+      {error && <small className="saved-searches-error">{error}</small>}
+    </div>
+  );
+}
