@@ -1411,3 +1411,69 @@ export function SavedSearches({ current, apply }: { current: any; apply: (payloa
     </div>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Profil: skift egen adgangskode
+// ---------------------------------------------------------------------------
+export function ChangePasswordDialog({ close }: { close: () => void }) {
+  const [f, setF] = useState({ current: "", next: "", repeat: "" }),
+    [error, setError] = useState(""),
+    [done, setDone] = useState(false);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    if (f.next !== f.repeat) return setError("De to nye adgangskoder er ikke ens");
+    try {
+      await api("/me/password", { method: "POST", body: JSON.stringify({ current: f.current, next: f.next }) });
+      setDone(true);
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
+  return (
+    <div className="modal-backdrop">
+      <form className="modal" onSubmit={submit}>
+        <div className="modal-head">
+          <div>
+            <span className="kicker">PROFIL</span>
+            <h2>Skift adgangskode</h2>
+          </div>
+          <button type="button" onClick={close}>
+            ✕
+          </button>
+        </div>
+        {done ? (
+          <>
+            <Notice notice="Adgangskoden er skiftet. Andre steder, hvor du var logget ind, er logget ud." />
+            <div className="modal-actions">
+              <XButton type="button" onClick={close}>
+                Luk
+              </XButton>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="form-grid">
+              <XField label="Nuværende adgangskode" wide>
+                <input type="password" autoComplete="current-password" required value={f.current} onChange={(e) => setF({ ...f, current: e.target.value })} />
+              </XField>
+              <XField label="Ny adgangskode (mindst 10 tegn)">
+                <input type="password" autoComplete="new-password" required minLength={10} value={f.next} onChange={(e) => setF({ ...f, next: e.target.value })} />
+              </XField>
+              <XField label="Gentag ny adgangskode">
+                <input type="password" autoComplete="new-password" required minLength={10} value={f.repeat} onChange={(e) => setF({ ...f, repeat: e.target.value })} />
+              </XField>
+            </div>
+            <Notice error={error} />
+            <div className="modal-actions">
+              <XButton type="button" kind="ghost" onClick={close}>
+                Annuller
+              </XButton>
+              <XButton>Skift adgangskode</XButton>
+            </div>
+          </>
+        )}
+      </form>
+    </div>
+  );
+}

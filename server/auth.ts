@@ -5,6 +5,7 @@ import { query } from "./db.js";
 declare global { namespace Express { interface Request { user?: { id: number; name: string; email: string; role: string; store_id?:number; default_warehouse_id?:number; warehouse_locked:boolean; permissions:string[]; vankit_ids?:number[] } } } }
 const secret = process.env.SESSION_SECRET || "development-secret";
 const digest = (token: string) => crypto.createHmac("sha256", secret).update(token).digest("hex");
+export const sessionDigest = digest;
 
 export async function createSession(userId: number, res: Response) {
   const token = crypto.randomBytes(32).toString("base64url");

@@ -1,8 +1,8 @@
 // Udvidelser til csm2026: firmaoplysninger, logistik (luk sager, dagens forsendelser),
 // overførsler med "undervejs", fejlsøgningsflows, servicebulletiner m.m.
 import type { Express } from "express";
-import { pool, query } from "./db.js";
-import { requireAuth, requirePermission } from "./auth.js";
+import { pool, query, passwordHash, passwordValid } from "./db.js";
+import { requireAuth, requirePermission, sessionDigest } from "./auth.js";
 
 // ---------------------------------------------------------------------------
 // Firmaoplysninger
@@ -271,6 +271,18 @@ export function registerExtensionRoutes(app: Express, helpers: PdfHelpers) {
   registerTroubleshootingRoutes(app);
   registerBulletinRoutes(app);
   registerVanKitRoutes(app, helpers);
+  // Skift egen adgangskode (kræver nuværende)
+  app.post("/api/me/password", requireAuth, async (req, res) => {
+    const current = String(req.body.current || ""), next = String(req.body.next || "");
+    const u = (await query("SELECT password_hash FROM users WHERE id=$1", [req.user!.id])).rows[0];
+    if (!u || !passwordValid(current, u.password_hash)) return res.status(400).json({ error: "Den nuværende adgangskode er forkert" });
+    if (next.length < 10) return res.status(400).json({ error: "Den nye adgangskode skal være mindst 10 tegn" });
+    if (next === current) return res.status(400).json({ error: "Den nye adgangskode skal være forskellig fra den nuværende" });
+    await query("UPDATE users SET password_hash=$1 WHERE id=$2", [passwordHash(next), req.user!.id]);
+    // Log øvrige sessioner ud (behold den aktuelle)
+    await query("DELETE FROM sessions WHERE user_id=$1 AND token_hash<>$2", [req.user!.id, sessionDigest(String(req.cookies?.sp_session || ""))]);
+    res.json({ ok: true });
+  });
   // Gemte søgninger i aktivitetslisten (egne + delte)
   app.get("/api/saved-searches", requireAuth, async (req, res) => {
     res.json((await query(

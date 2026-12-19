@@ -51,7 +51,7 @@ import {
 import { api, date, money } from "./api";
 import type { Activity, Lookups, User } from "./types";
 import PosPage from "./PosPage";
-import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, TroubleshootingPanel, TroubleshootingSettings, BulletinBoard, BulletinSettings, VanKitPanel, SavedSearches, companyNameSync } from "./Extensions";
+import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, TroubleshootingPanel, TroubleshootingSettings, BulletinBoard, BulletinSettings, VanKitPanel, SavedSearches, ChangePasswordDialog, companyNameSync } from "./Extensions";
 import { PartnerPortalPage, PublicIntakePage, PublicPhotoUploadPage, PublicQuoteResponsePage } from "./ExternalPortals";
 
 type Page =
@@ -345,6 +345,7 @@ function Sidebar({
     ] as [Page, string, any][]
   ).filter(([id]) => id !== "invoices" || allowed(user, "finance.view"));
   const showSettings = true;
+  const [changingPassword, setChangingPassword] = useState(false);
   return (
     <aside className={`sidebar ${collapsed ? "collapsed" : ""}`}>
       <div className="logo">
@@ -392,7 +393,8 @@ function Sidebar({
         </span>
       </div>
       <div className="sidebar-foot">
-        <button className="profile">
+        {changingPassword && <ChangePasswordDialog close={() => setChangingPassword(false)} />}
+        <button className="profile" title="Skift adgangskode" onClick={() => setChangingPassword(true)}>
           <span className="avatar">
             {user.name
               .split(" ")
