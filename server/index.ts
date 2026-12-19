@@ -22,6 +22,7 @@ import {
   requirePermission,
 } from "./auth.js";
 import { registerPosRoutes } from "./pos.js";
+import { andStoreScope, isStoreScoped, initStoreScope, storeScopeGuard, storeScopeSql } from "./store-scope.js";
 import { initSupplierReturns, registerSupplierReturnRoutes } from "./supplier-returns.js";
 import { company, companyAddressLines, companyBankLine, companyLogoBuffer, initExtensions, registerExtensionRoutes, sendStockRequest } from "./extensions.js";
 import { consumeReservedActivityParts } from "./inventory.js";
@@ -75,6 +76,7 @@ app.use((req, res, next) => {
   if (req.path.startsWith("/api/")) res.setHeader("Cache-Control", "no-store");
   next();
 });
+app.use(storeScopeGuard());
 app.use("/uploads", requireAuth, express.static(uploadDir));
 app.get("/api/health", async (_req, res) => {
   try {
@@ -1574,13 +1576,13 @@ app.get("/api/me", requireAuth, (req, res) => res.json(req.user));
 app.get("/api/dashboard", requireAuth, async (req, res) => {
   const [counts, stores, recent] = await Promise.all([
     query(
-      "SELECT count(*) FILTER(WHERE NOT closed)::int AS open,count(*) FILTER(WHERE NOT closed AND (created_at AT TIME ZONE 'Europe/Copenhagen')::date=(now() AT TIME ZONE 'Europe/Copenhagen')::date)::int AS new,count(*) FILTER(WHERE priority IN ('Høj','Kritisk') AND NOT closed)::int AS urgent,count(*) FILTER(WHERE status='Afventer reservedel' AND NOT closed)::int AS waiting FROM activities",
+      `SELECT count(*) FILTER(WHERE NOT closed)::int AS open,count(*) FILTER(WHERE NOT closed AND (created_at AT TIME ZONE 'Europe/Copenhagen')::date=(now() AT TIME ZONE 'Europe/Copenhagen')::date)::int AS new,count(*) FILTER(WHERE priority IN ('Høj','Kritisk') AND NOT closed)::int AS urgent,count(*) FILTER(WHERE status='Afventer reservedel' AND NOT closed)::int AS waiting FROM activities a WHERE true${andStoreScope(req.user)}`,
     ),
     query(
-      "WITH open_cases AS (SELECT a.*,COALESCE(a.store_id,a.intake_store_id,u.store_id) effective_store_id FROM activities a LEFT JOIN users u ON u.id=a.assigned_to WHERE NOT a.closed),store_rows AS (SELECT s.id,s.name,count(a.id) FILTER(WHERE a.status='Ny')::int new_count,count(a.id) FILTER(WHERE a.status='Under diagnose')::int repair_count,count(a.id) FILTER(WHERE a.status='Afventer reservedel')::int parts_count,count(a.id)::int total,0 sort_group FROM stores s LEFT JOIN open_cases a ON a.effective_store_id=s.id WHERE s.active AND s.name ILIKE 'FixPhone %' GROUP BY s.id,s.name),unassigned AS (SELECT 0 id,'Ikke tilknyttet' name,count(*) FILTER(WHERE status='Ny')::int new_count,count(*) FILTER(WHERE status='Under diagnose')::int repair_count,count(*) FILTER(WHERE status='Afventer reservedel')::int parts_count,count(*)::int total,1 sort_group FROM open_cases WHERE effective_store_id IS NULL HAVING count(*)>0) SELECT id,name,new_count,repair_count,parts_count,total FROM (SELECT * FROM store_rows UNION ALL SELECT * FROM unassigned) rows ORDER BY sort_group,name",
+      `WITH open_cases AS (SELECT a.*,COALESCE(a.store_id,a.intake_store_id,u.store_id) effective_store_id FROM activities a LEFT JOIN users u ON u.id=a.assigned_to WHERE NOT a.closed${andStoreScope(req.user)}),store_rows AS (SELECT s.id,s.name,count(a.id) FILTER(WHERE a.status='Ny')::int new_count,count(a.id) FILTER(WHERE a.status='Under diagnose')::int repair_count,count(a.id) FILTER(WHERE a.status='Afventer reservedel')::int parts_count,count(a.id)::int total,0 sort_group FROM stores s LEFT JOIN open_cases a ON a.effective_store_id=s.id WHERE s.active AND s.name ILIKE 'FixPhone %' GROUP BY s.id,s.name),unassigned AS (SELECT 0 id,'Ikke tilknyttet' name,count(*) FILTER(WHERE status='Ny')::int new_count,count(*) FILTER(WHERE status='Under diagnose')::int repair_count,count(*) FILTER(WHERE status='Afventer reservedel')::int parts_count,count(*)::int total,1 sort_group FROM open_cases WHERE effective_store_id IS NULL HAVING count(*)>0) SELECT id,name,new_count,repair_count,parts_count,total FROM (SELECT * FROM store_rows UNION ALL SELECT * FROM unassigned) rows ORDER BY sort_group,name`,
     ),
     query(
-      "SELECT a.*,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ingen kunde') customer_name,u.name assigned_name FROM activities a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN users u ON u.id=a.assigned_to ORDER BY a.updated_at DESC LIMIT 8",
+      `SELECT a.*,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ingen kunde') customer_name,u.name assigned_name FROM activities a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN users u ON u.id=a.assigned_to WHERE true${andStoreScope(req.user)} ORDER BY a.updated_at DESC LIMIT 8`,
     ),
   ]);
   res.json({
@@ -1613,6 +1615,7 @@ app.get("/api/overview", requireAuth, async (req, res) => {
   const queue = String(req.query.queue || "");
   if (queue.startsWith("tech:")) add("a.assigned_to=?", Number(queue.slice(5)));
   else if (queue) add("a.queue=?", queue);
+  if (storeScopeSql(req.user)) where.push(storeScopeSql(req.user));
   const closedState = String(req.query.closed_state || "open");
   if (closedState === "open") where.push("NOT a.closed");
   if (closedState === "closed") where.push("a.closed");
@@ -1746,6 +1749,7 @@ app.get("/api/activities", requireAuth, async (req, res) => {
   else if (queue) add("a.queue=?", queue);
   const assigned = Number(req.query.assigned_to || 0);
   if (assigned) add("a.assigned_to=?", assigned);
+  if (storeScopeSql(req.user)) where.push(storeScopeSql(req.user));
   const closedState = String(req.query.closed_state || "open");
   if (closedState === "open") where.push("NOT a.closed");
   if (closedState === "closed") where.push("a.closed");
@@ -1804,11 +1808,11 @@ app.get("/api/history", requireAuth, async (req, res) => {
   max(a.created_at) OVER(PARTITION BY NULLIF(a.serial_number,'')) AS serial_last_seen
   FROM activities a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN users u ON u.id=a.assigned_to
   WHERE ($1='%%' OR a.serial_number ILIKE $1 OR a.customer_reference ILIKE $1 OR a.customer_name_snapshot ILIKE $1 OR a.contact_name ILIKE $1 OR c.name ILIKE $1 OR c.contact_name ILIKE $1)
-  AND ($2=0 OR a.customer_id=$2) ORDER BY a.updated_at DESC LIMIT 500`,
+  AND ($2=0 OR a.customer_id=$2)${andStoreScope(req.user)} ORDER BY a.updated_at DESC LIMIT 500`,
     [search, customerId],
   );
   const summary = await query(
-    `SELECT count(*)::int total_visits,count(DISTINCT customer_id)::int customers,count(DISTINCT NULLIF(serial_number,''))::int devices,count(*) FILTER(WHERE NOT closed)::int open FROM activities WHERE ($1=0 OR customer_id=$1)`,
+    `SELECT count(*)::int total_visits,count(DISTINCT customer_id)::int customers,count(DISTINCT NULLIF(serial_number,''))::int devices,count(*) FILTER(WHERE NOT closed)::int open FROM activities a WHERE ($1=0 OR customer_id=$1)${andStoreScope(req.user)}`,
     [customerId],
   );
   res.json({
@@ -1848,7 +1852,7 @@ app.post("/api/activities", requireAuth, async (req, res) => {
     status: b.status || defaults.status || "Ny",
     priority: b.priority || "Normal",
     assigned_to: b.assigned_to || req.user!.id,
-    store_id: b.store_id || req.user!.store_id || null,
+    store_id: (isStoreScoped(req.user) ? req.user!.store_id : b.store_id) || req.user!.store_id || null,
     payment_type:
       b.payment_type || defaults.payment_type || "Garanti/Reklamation",
   };
@@ -2847,7 +2851,7 @@ app.get("/api/part-orders", requireAuth, async (req, res) => {
     FROM parts p JOIN activities a ON a.id=p.activity_id LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN part_catalog pc ON pc.id=p.part_catalog_id
     LEFT JOIN warehouses dw ON dw.id=p.warehouse_id LEFT JOIN stores ds ON ds.id=dw.store_id LEFT JOIN warehouses sw ON sw.id=p.source_warehouse_id LEFT JOIN stores ss ON ss.id=sw.store_id
     LEFT JOIN suppliers sup ON sup.id=p.supplier_id LEFT JOIN users u ON u.id=a.assigned_to
-    WHERE p.status NOT IN ('Annulleret','Returneret','DOA','WPIB','Forbrugt') AND ($1 OR $2=0 OR p.warehouse_id=$2 OR p.source_warehouse_id=$2)
+    WHERE p.status NOT IN ('Annulleret','Returneret','DOA','WPIB','Forbrugt') AND ($1 OR $2=0 OR p.warehouse_id=$2 OR p.source_warehouse_id=$2)${andStoreScope(req.user)}
     ORDER BY CASE p.status WHEN 'Del modtaget' THEN 0 WHEN 'På vej' THEN 1 WHEN 'Afventer udlevering' THEN 2 WHEN 'Afventer bestilling' THEN 3 ELSE 4 END,p.updated_at DESC`,
     [all, warehouseId],
   );
@@ -2908,11 +2912,11 @@ app.get("/api/parts-history", requireAuth, async (req, res) => {
   const search = `%${String(req.query.search || "").trim()}%`,
     action = String(req.query.action || "");
   const r = await query(
-    `SELECT p.*,a.serial_number,a.product,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ingen kunde') customer_name,pc.manufacturer,parent.order_number parent_order_number,u.name created_by_name FROM parts p JOIN activities a ON a.id=p.activity_id LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN part_catalog pc ON pc.id=p.part_catalog_id LEFT JOIN parts parent ON parent.id=p.parent_part_id LEFT JOIN users u ON u.id=p.created_by WHERE ($1='%%' OR p.part_number ILIKE $1 OR p.description ILIKE $1 OR p.order_number ILIKE $1 OR p.return_number ILIKE $1 OR a.serial_number ILIKE $1 OR a.customer_name_snapshot ILIKE $1 OR c.name ILIKE $1) AND ($2='' OR p.status=$2 OR p.type=$2) ORDER BY p.created_at DESC LIMIT 1000`,
+    `SELECT p.*,a.serial_number,a.product,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ingen kunde') customer_name,pc.manufacturer,parent.order_number parent_order_number,u.name created_by_name FROM parts p JOIN activities a ON a.id=p.activity_id LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN part_catalog pc ON pc.id=p.part_catalog_id LEFT JOIN parts parent ON parent.id=p.parent_part_id LEFT JOIN users u ON u.id=p.created_by WHERE ($1='%%' OR p.part_number ILIKE $1 OR p.description ILIKE $1 OR p.order_number ILIKE $1 OR p.return_number ILIKE $1 OR a.serial_number ILIKE $1 OR a.customer_name_snapshot ILIKE $1 OR c.name ILIKE $1) AND ($2='' OR p.status=$2 OR p.type=$2)${andStoreScope(req.user)} ORDER BY p.created_at DESC LIMIT 1000`,
     [search, action],
   );
   const summary = await query(
-    "SELECT count(*)::int total,count(*) FILTER(WHERE status='Bestilt')::int ordered,count(*) FILTER(WHERE status IN ('Reserveret','Del modtaget','Klar til montering','Forbrugt','Udleveret'))::int supplied,count(*) FILTER(WHERE status IN ('DOA','WPIB'))::int exceptions FROM parts",
+    `SELECT count(*)::int total,count(*) FILTER(WHERE p.status='Bestilt')::int ordered,count(*) FILTER(WHERE p.status IN ('Reserveret','Del modtaget','Klar til montering','Forbrugt','Udleveret'))::int supplied,count(*) FILTER(WHERE p.status IN ('DOA','WPIB'))::int exceptions FROM parts p JOIN activities a ON a.id=p.activity_id WHERE true${andStoreScope(req.user)}`,
   );
   res.json({ items: r.rows, summary: summary.rows[0] });
 });
@@ -4102,7 +4106,7 @@ app.get(
   async (req, res) => {
     const status = String(req.query.status || "");
     const r = await query(
-      "SELECT i.*,a.serial_number,a.task,a.payment_type,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ingen kunde') customer_name,u.name created_by_name,ctrl.name controlled_by_name,ai.provider accounting_provider,ai.display_name accounting_name,COALESCE((SELECT json_agg(l ORDER BY l.id) FROM invoice_lines l WHERE l.invoice_id=i.id),'[]'::json) lines FROM invoices i JOIN activities a ON a.id=i.activity_id LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN users u ON u.id=i.created_by LEFT JOIN users ctrl ON ctrl.id=i.controlled_by LEFT JOIN accounting_integrations ai ON ai.id=i.accounting_integration_id WHERE ($1='' OR i.status=$1) ORDER BY i.created_at DESC",
+      `SELECT i.*,a.serial_number,a.task,a.payment_type,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ingen kunde') customer_name,u.name created_by_name,ctrl.name controlled_by_name,ai.provider accounting_provider,ai.display_name accounting_name,COALESCE((SELECT json_agg(l ORDER BY l.id) FROM invoice_lines l WHERE l.invoice_id=i.id),'[]'::json) lines FROM invoices i JOIN activities a ON a.id=i.activity_id LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN users u ON u.id=i.created_by LEFT JOIN users ctrl ON ctrl.id=i.controlled_by LEFT JOIN accounting_integrations ai ON ai.id=i.accounting_integration_id WHERE ($1='' OR i.status=$1)${andStoreScope(req.user)} ORDER BY i.created_at DESC`,
       [status],
     );
     res.json(r.rows);
@@ -6871,7 +6875,7 @@ const reportDefinitions: Record<
     subtitle: string;
     columns: string[];
     widths: number[];
-    load: (from: string, to: string) => Promise<any[][]>;
+    load: (from: string, to: string, scope?: string) => Promise<any[][]>;
   }
 > = {
   activities: {
@@ -6879,9 +6883,9 @@ const reportDefinitions: Record<
     subtitle: "Arbejdskø med åbne aktiviteter oprettet i perioden",
     columns: ["Akt.", "Kunde", "Produkt", "Status", "Kø"],
     widths: [45, 125, 145, 105, 80],
-    load: async (from, to) => {
+    load: async (from, to, scope = "") => {
       const r = await query(
-        "SELECT a.id,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ingen kunde') customer_name,concat_ws(' ',a.vendor,a.product) product,a.status,a.queue FROM activities a LEFT JOIN customers c ON c.id=a.customer_id WHERE NOT a.closed AND a.created_at>=$1::date AND a.created_at<$2::date+interval '1 day' ORDER BY a.priority DESC,a.updated_at DESC",
+        `SELECT a.id,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ingen kunde') customer_name,concat_ws(' ',a.vendor,a.product) product,a.status,a.queue FROM activities a LEFT JOIN customers c ON c.id=a.customer_id WHERE NOT a.closed AND a.created_at>=$1::date AND a.created_at<$2::date+interval '1 day'${scope} ORDER BY a.priority DESC,a.updated_at DESC`,
         [from, to],
       );
       return r.rows.map((x) => [
@@ -6898,9 +6902,9 @@ const reportDefinitions: Record<
     subtitle: "Besøg og tidligere sager pr. serie- eller IMEI-nummer",
     columns: ["Serie / IMEI", "Besøg", "Seneste sag", "Kunde", "Produkt"],
     widths: [120, 45, 75, 120, 140],
-    load: async (from, to) => {
+    load: async (from, to, scope = "") => {
       const r = await query(
-        "SELECT a.serial_number,count(*)::int visits,max(a.id)::int latest_id,(array_agg(COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ingen kunde') ORDER BY a.updated_at DESC))[1] customer_name,(array_agg(concat_ws(' ',a.vendor,a.product) ORDER BY a.updated_at DESC))[1] product FROM activities a LEFT JOIN customers c ON c.id=a.customer_id WHERE NULLIF(a.serial_number,'') IS NOT NULL AND a.created_at>=$1::date AND a.created_at<$2::date+interval '1 day' GROUP BY a.serial_number ORDER BY max(a.updated_at) DESC",
+        `SELECT a.serial_number,count(*)::int visits,max(a.id)::int latest_id,(array_agg(COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ingen kunde') ORDER BY a.updated_at DESC))[1] customer_name,(array_agg(concat_ws(' ',a.vendor,a.product) ORDER BY a.updated_at DESC))[1] product FROM activities a LEFT JOIN customers c ON c.id=a.customer_id WHERE NULLIF(a.serial_number,'') IS NOT NULL AND a.created_at>=$1::date AND a.created_at<$2::date+interval '1 day'${scope} GROUP BY a.serial_number ORDER BY max(a.updated_at) DESC`,
         [from, to],
       );
       return r.rows.map((x) => [
@@ -6917,9 +6921,9 @@ const reportDefinitions: Record<
     subtitle: "Bestilling, levering, retur, DOA og WPIB",
     columns: ["Dato", "Akt.", "Varenr.", "Beskrivelse", "Status", "Antal"],
     widths: [65, 42, 90, 140, 105, 45],
-    load: async (from, to) => {
+    load: async (from, to, scope = "") => {
       const r = await query(
-        "SELECT p.created_at,p.activity_id,p.part_number,p.description,p.status,p.quantity FROM parts p WHERE p.created_at>=$1::date AND p.created_at<$2::date+interval '1 day' ORDER BY p.updated_at DESC,p.id DESC",
+        `SELECT p.created_at,p.activity_id,p.part_number,p.description,p.status,p.quantity FROM parts p JOIN activities a ON a.id=p.activity_id WHERE p.created_at>=$1::date AND p.created_at<$2::date+interval '1 day'${scope} ORDER BY p.updated_at DESC,p.id DESC`,
         [from, to],
       );
       return r.rows.map((x) => [
@@ -6937,9 +6941,9 @@ const reportDefinitions: Record<
     subtitle: "Oprettede sager og kundekvitteringer",
     columns: ["Oprettet", "Akt.", "Kunde", "Produkt", "Serie / IMEI", "Status"],
     widths: [65, 42, 115, 120, 105, 60],
-    load: async (from, to) => {
+    load: async (from, to, scope = "") => {
       const r = await query(
-        "SELECT a.created_at,a.id,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ingen kunde') customer_name,concat_ws(' ',a.vendor,a.product) product,a.serial_number,a.status FROM activities a LEFT JOIN customers c ON c.id=a.customer_id WHERE a.created_at>=$1::date AND a.created_at<$2::date+interval '1 day' ORDER BY a.created_at DESC LIMIT 500",
+        `SELECT a.created_at,a.id,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ingen kunde') customer_name,concat_ws(' ',a.vendor,a.product) product,a.serial_number,a.status FROM activities a LEFT JOIN customers c ON c.id=a.customer_id WHERE a.created_at>=$1::date AND a.created_at<$2::date+interval '1 day'${scope} ORDER BY a.created_at DESC LIMIT 500`,
         [from, to],
       );
       return r.rows.map((x) => [
@@ -6957,9 +6961,9 @@ const reportDefinitions: Record<
     subtitle: "Afsluttede aktiviteter og deres fakturastatus",
     columns: ["Akt.", "Kunde", "Afregning", "Lukket", "Faktura", "Beløb"],
     widths: [45, 125, 105, 65, 90, 70],
-    load: async (from, to) => {
+    load: async (from, to, scope = "") => {
       const r = await query(
-        "SELECT a.id,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ingen kunde') customer_name,a.payment_type,a.closed_at,COALESCE(i.invoice_number,'Ikke oprettet') invoice_number,COALESCE(i.total,0)::numeric total FROM activities a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN LATERAL (SELECT invoice_number,total FROM invoices WHERE activity_id=a.id ORDER BY id DESC LIMIT 1)i ON true WHERE a.closed AND a.closed_at>=$1::date AND a.closed_at<$2::date+interval '1 day' ORDER BY a.closed_at DESC NULLS LAST",
+        `SELECT a.id,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ingen kunde') customer_name,a.payment_type,a.closed_at,COALESCE(i.invoice_number,'Ikke oprettet') invoice_number,COALESCE(i.total,0)::numeric total FROM activities a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN LATERAL (SELECT invoice_number,total FROM invoices WHERE activity_id=a.id ORDER BY id DESC LIMIT 1)i ON true WHERE a.closed AND a.closed_at>=$1::date AND a.closed_at<$2::date+interval '1 day'${scope} ORDER BY a.closed_at DESC NULLS LAST`,
         [from, to],
       );
       return r.rows.map((x) => [
@@ -6977,7 +6981,7 @@ const reportDefinitions: Record<
     subtitle: "Leverandørreturer afsendt i perioden, som mangler (fuld) kreditnota",
     columns: ["Retur", "Leverandør", "Afsendt", "Dage", "RMA", "Værdi", "Krediteret"],
     widths: [80, 110, 58, 36, 75, 70, 70],
-    load: async (from, to) => {
+    load: async (from, to, scope = "") => {
       const r = await query(
         "SELECT r.return_number,s.name supplier_name,r.shipped_at,floor(extract(epoch from(now()-r.shipped_at))/86400)::int days,r.rma_number,COALESCE((SELECT sum(l.quantity*l.unit_cost) FROM supplier_return_lines l WHERE l.supplier_return_id=r.id),0)::numeric value,COALESCE(r.credited_amount,0)::numeric credited FROM supplier_returns r JOIN suppliers s ON s.id=r.supplier_id WHERE r.status IN ('Afsendt','Delvist krediteret') AND r.shipped_at>=$1::date AND r.shipped_at<$2::date+interval '1 day' ORDER BY r.shipped_at",
         [from, to],
@@ -6998,9 +7002,9 @@ const reportDefinitions: Record<
     subtitle: "Fordeling på kø, status og gennemsnitlig sagsalder",
     columns: ["Kø", "Status", "Aktive", "Gns. alder", "Ældste"],
     widths: [120, 145, 55, 90, 90],
-    load: async (from, to) => {
+    load: async (from, to, scope = "") => {
       const r = await query(
-        "SELECT queue,status,count(*)::int active,avg(extract(epoch from(now()-created_at))/86400)::numeric avg_days,max(extract(epoch from(now()-created_at))/86400)::numeric oldest_days FROM activities WHERE NOT closed AND created_at>=$1::date AND created_at<$2::date+interval '1 day' GROUP BY queue,status ORDER BY queue,status",
+        `SELECT queue,status,count(*)::int active,avg(extract(epoch from(now()-created_at))/86400)::numeric avg_days,max(extract(epoch from(now()-created_at))/86400)::numeric oldest_days FROM activities a WHERE NOT closed AND created_at>=$1::date AND created_at<$2::date+interval '1 day'${scope} GROUP BY queue,status ORDER BY queue,status`,
         [from, to],
       );
       return r.rows.map((x) => [
@@ -7036,7 +7040,7 @@ app.get("/api/reports/:type.pdf", requireAuth, async (req, res) => {
     from > to
   )
     return res.status(400).json({ error: "Vælg et gyldigt datointerval" });
-  const rows = await definition.load(from, to),
+  const rows = await definition.load(from, to, andStoreScope(req.user)),
     period = `${new Date(from + "T00:00:00").toLocaleDateString("da-DK")} – ${new Date(to + "T00:00:00").toLocaleDateString("da-DK")}`;
   const buffer = await pdfBuffer((doc) => {
     pdfTitle(
@@ -7115,7 +7119,7 @@ app.get("/api/users", requireAuth, async (req, res) => {
   if (req.user!.role !== "admin")
     return res.status(403).json({ error: "Kun administratorer har adgang" });
   const r = await query(
-    "SELECT u.id,u.username,u.email,u.name,u.role,u.active,u.employment_start_date,u.employment_end_date,u.store_id,u.default_warehouse_id,u.warehouse_locked,s.name store_name,w.name warehouse_name FROM users u LEFT JOIN stores s ON s.id=u.store_id LEFT JOIN warehouses w ON w.id=u.default_warehouse_id ORDER BY u.active DESC,u.name",
+    "SELECT u.id,u.username,u.email,u.name,u.role,u.active,u.employment_start_date,u.employment_end_date,u.store_id,u.default_warehouse_id,u.warehouse_locked,u.store_scoped,s.name store_name,w.name warehouse_name FROM users u LEFT JOIN stores s ON s.id=u.store_id LEFT JOIN warehouses w ON w.id=u.default_warehouse_id ORDER BY u.active DESC,u.name",
   );
   res.json(r.rows);
 });
@@ -7146,14 +7150,17 @@ app.post("/api/users", requireAuth, async (req, res) => {
     return res.status(400).json({ error: "Alle brugerfelter er påkrævet" });
   const storeId = Number(b.store_id) || null,
     warehouseId = Number(b.default_warehouse_id) || null,
-    locked = !!b.warehouse_locked;
+    locked = !!b.warehouse_locked,
+    scoped = !!b.store_scoped;
+  if (scoped && !storeId)
+    return res.status(400).json({ error: "Vælg en butik, når medarbejderen kun må se egen butiks sager" });
   try {
     await validateWarehouseAssignment(storeId, warehouseId, locked);
   } catch (e: any) {
     return res.status(400).json({ error: e.message });
   }
   const r = await query(
-    "INSERT INTO users(username,email,name,password_hash,role,store_id,default_warehouse_id,warehouse_locked,employment_start_date) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::date,CURRENT_DATE)) RETURNING id,username,email,name,role,active,employment_start_date,employment_end_date,store_id,default_warehouse_id,warehouse_locked",
+    "INSERT INTO users(username,email,name,password_hash,role,store_id,default_warehouse_id,warehouse_locked,employment_start_date,store_scoped) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::date,CURRENT_DATE),$10) RETURNING id,username,email,name,role,active,employment_start_date,employment_end_date,store_id,default_warehouse_id,warehouse_locked,store_scoped",
     [
       b.username,
       b.email,
@@ -7164,6 +7171,7 @@ app.post("/api/users", requireAuth, async (req, res) => {
       warehouseId,
       locked,
       b.employment_start_date || null,
+      scoped,
     ],
   );
   res.status(201).json(r.rows[0]);
@@ -7186,14 +7194,19 @@ app.patch("/api/users/:id", requireAuth, async (req, res) => {
       : old.default_warehouse_id,
     locked = Object.hasOwn(b, "warehouse_locked")
       ? !!b.warehouse_locked
-      : old.warehouse_locked;
+      : old.warehouse_locked,
+    scoped = Object.hasOwn(b, "store_scoped")
+      ? !!b.store_scoped
+      : !!old.store_scoped;
+  if (scoped && !storeId)
+    return res.status(400).json({ error: "Vælg en butik, når medarbejderen kun må se egen butiks sager" });
   try {
     await validateWarehouseAssignment(storeId, warehouseId, locked);
   } catch (e: any) {
     return res.status(400).json({ error: e.message });
   }
   const r = await query(
-    "UPDATE users SET name=COALESCE($1,name),email=COALESCE($2,email),role=COALESCE($3,role),active=COALESCE($4,active),employment_start_date=CASE WHEN $4::boolean IS TRUE AND active=false THEN COALESCE($5::date,CURRENT_DATE) ELSE COALESCE($5::date,employment_start_date) END,employment_end_date=CASE WHEN $4::boolean IS FALSE THEN COALESCE($6::date,CURRENT_DATE) WHEN $4::boolean IS TRUE THEN NULL ELSE employment_end_date END,password_hash=CASE WHEN NULLIF($7,'') IS NULL THEN password_hash ELSE $8 END,store_id=$9,default_warehouse_id=$10,warehouse_locked=$11 WHERE id=$12 RETURNING id,username,email,name,role,active,employment_start_date,employment_end_date,store_id,default_warehouse_id,warehouse_locked",
+    "UPDATE users SET name=COALESCE($1,name),email=COALESCE($2,email),role=COALESCE($3,role),active=COALESCE($4,active),employment_start_date=CASE WHEN $4::boolean IS TRUE AND active=false THEN COALESCE($5::date,CURRENT_DATE) ELSE COALESCE($5::date,employment_start_date) END,employment_end_date=CASE WHEN $4::boolean IS FALSE THEN COALESCE($6::date,CURRENT_DATE) WHEN $4::boolean IS TRUE THEN NULL ELSE employment_end_date END,password_hash=CASE WHEN NULLIF($7,'') IS NULL THEN password_hash ELSE $8 END,store_id=$9,default_warehouse_id=$10,warehouse_locked=$11,store_scoped=$13 WHERE id=$12 RETURNING id,username,email,name,role,active,employment_start_date,employment_end_date,store_id,default_warehouse_id,warehouse_locked,store_scoped",
     [
       b.name || null,
       b.email || null,
@@ -7207,6 +7220,7 @@ app.patch("/api/users/:id", requireAuth, async (req, res) => {
       warehouseId,
       locked,
       Number(req.params.id),
+      scoped,
     ],
   );
   res.json(r.rows[0]);
@@ -7286,6 +7300,7 @@ async function processEconomicTransferQueue() {
 }
 
 initializeDatabase()
+  .then(() => initStoreScope())
   .then(() => initExtensions())
   .then(() => initSupplierReturns())
   .then(() => {

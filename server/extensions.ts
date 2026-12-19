@@ -3,6 +3,7 @@
 import type { Express } from "express";
 import { pool, query, passwordHash, passwordValid } from "./db.js";
 import { requireAuth, requirePermission, sessionDigest } from "./auth.js";
+import { andStoreScope } from "./store-scope.js";
 
 // ---------------------------------------------------------------------------
 // Firmaoplysninger
@@ -356,7 +357,7 @@ function registerLogisticsRoutes(app: Express, helpers: PdfHelpers) {
     const a = (await query(
       `SELECT a.id,a.status,a.closed,a.queue,a.priority,a.serial_number,a.vendor,a.product,a.repair_description,
               COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ukendt kunde') customer_name
-       FROM activities a LEFT JOIN customers c ON c.id=a.customer_id WHERE a.id=$1`, [id])).rows[0];
+       FROM activities a LEFT JOIN customers c ON c.id=a.customer_id WHERE a.id=$1${andStoreScope(req.user)}`, [id])).rows[0];
     if (!a) return res.status(404).json({ error: `Sag ${id} findes ikke` });
     if (a.closed) return res.status(409).json({ error: `Sag ${id} er allerede lukket` });
     if (!serial) return res.status(400).json({ error: "Indtast eller scan serienr./IMEI" });
@@ -391,9 +392,9 @@ function registerLogisticsRoutes(app: Express, helpers: PdfHelpers) {
     FROM shipments sh JOIN activities a ON a.id=sh.activity_id LEFT JOIN customers c ON c.id=a.customer_id
     LEFT JOIN users u ON u.id=a.assigned_to
     LEFT JOIN stores st ON st.id=COALESCE(a.store_id,a.intake_store_id,u.store_id)`;
-  const dayQuery = (storeId: number | null, date: string, direction: string) =>
+  const dayQuery = (storeId: number | null, date: string, direction: string, scope = "") =>
     query(`${shipmentSelect}
-      WHERE sh.status IN ('Afsendt','Leveret') AND ($1::int IS NULL OR st.id=$1)
+      WHERE sh.status IN ('Afsendt','Leveret') AND ($1::int IS NULL OR st.id=$1)${scope}
         AND (sh.shipped_at AT TIME ZONE 'Europe/Copenhagen')::date=$2::date
         AND ($3='' OR sh.direction=$3)
       ORDER BY sh.carrier NULLS LAST, sh.shipped_at`, [storeId, date, direction]);
@@ -402,7 +403,7 @@ function registerLogisticsRoutes(app: Express, helpers: PdfHelpers) {
   app.get("/api/logistics/shipments", requireAuth, async (req, res) => {
     const storeId = validId(req.query.store_id), date = isoDate(req.query.date);
     const direction = ["Udgående", "Indgående", "Retur"].includes(String(req.query.direction)) ? String(req.query.direction) : "";
-    res.json({ date, rows: (await dayQuery(storeId, date, direction)).rows });
+    res.json({ date, rows: (await dayQuery(storeId, date, direction, andStoreScope(req.user))).rows });
   });
   // Find pakkeseddel (trackingnr., forsendelsesnr., sagsnr. eller modtager)
   app.get("/api/logistics/shipments/search", requireAuth, async (req, res) => {
@@ -410,15 +411,15 @@ function registerLogisticsRoutes(app: Express, helpers: PdfHelpers) {
     if (q.length < 2) return res.json([]);
     const compact = q.replace(/\s/g, "");
     const r = await query(`${shipmentSelect}
-      WHERE replace(COALESCE(sh.tracking_number,''),' ','') ILIKE $1 OR sh.shipment_number ILIKE $1
-         OR sh.activity_id::text=$2 OR sh.recipient_name ILIKE $3
+      WHERE (replace(COALESCE(sh.tracking_number,''),' ','') ILIKE $1 OR sh.shipment_number ILIKE $1
+         OR sh.activity_id::text=$2 OR sh.recipient_name ILIKE $3)${andStoreScope(req.user)}
       ORDER BY sh.created_at DESC LIMIT 100`, [`%${compact}%`, compact.replace(/^#/, ""), `%${q}%`]);
     res.json(r.rows);
   });
   // Kvitteringsliste til fragtførerens underskrift
   app.get("/api/logistics/shipments/day.pdf", requireAuth, async (req, res) => {
     const storeId = validId(req.query.store_id), date = isoDate(req.query.date);
-    const rows = (await dayQuery(storeId, date, "Udgående")).rows;
+    const rows = (await dayQuery(storeId, date, "Udgående", andStoreScope(req.user))).rows;
     const store = storeId ? (await query("SELECT * FROM stores WHERE id=$1", [storeId])).rows[0] : null;
     const dk = new Date(date + "T12:00:00").toLocaleDateString("da-DK", { day: "numeric", month: "long", year: "numeric" });
     const buffer = await helpers.pdfBuffer((doc) => {

@@ -10508,6 +10508,21 @@ function UserDialog({
               </small>
             </span>
           </label>
+          <label className="section-check wide">
+            <input
+              type="checkbox"
+              checked={!!f.store_scoped}
+              onChange={(e) => setF({ ...f, store_scoped: e.target.checked })}
+            />
+            <span>
+              <b>Kun egen butiks sager</b>
+              <small>
+                Medarbejderen ser og arbejder kun med sager fra den valgte
+                butik, sager uden butik og sager, vedkommende selv er
+                ansvarlig for.
+              </small>
+            </span>
+          </label>
           <Field label="Ansat fra">
             <input
               type="date"
@@ -10557,6 +10572,7 @@ function WarehouseAccessDialog({
       store_id: person.store_id || "",
       default_warehouse_id: person.default_warehouse_id || "",
       warehouse_locked: !!person.warehouse_locked,
+      store_scoped: !!person.store_scoped,
     }),
     [stores, setStores] = useState<any[]>([]),
     [warehouses, setWarehouses] = useState<any[]>([]),
@@ -10594,7 +10610,7 @@ function WarehouseAccessDialog({
       <form className="modal" onSubmit={submit}>
         <div className="modal-head">
           <div>
-            <span className="kicker">LAGERADGANG</span>
+            <span className="kicker">BUTIK OG LAGER</span>
             <h2>{person.name}</h2>
           </div>
           <button type="button" onClick={close}>
@@ -10654,6 +10670,20 @@ function WarehouseAccessDialog({
               </small>
             </span>
           </label>
+          <label className="section-check wide">
+            <input
+              type="checkbox"
+              checked={!!f.store_scoped}
+              onChange={(e) => setF({ ...f, store_scoped: e.target.checked })}
+            />
+            <span>
+              <b>Kun egen butiks sager</b>
+              <small>
+                Ser kun sager fra den valgte butik, sager uden butik og egne
+                sager. Gælder ikke administratorer og revisorer.
+              </small>
+            </span>
+          </label>
         </div>
         {error && (
           <div className="error">
@@ -10665,7 +10695,7 @@ function WarehouseAccessDialog({
           <Button type="button" kind="ghost" onClick={close}>
             Annuller
           </Button>
-          <Button>Gem lageradgang</Button>
+          <Button>Gem</Button>
         </div>
       </form>
     </div>
@@ -12604,7 +12634,7 @@ function SettingsPage({ user }: { user: User }) {
                       <th>Brugernavn</th>
                       <th>Rolle</th>
                       <th>Butik / lager</th>
-                      <th>Lageradgang</th>
+                      <th>Butik og lageradgang</th>
                       <th>Status</th>
                       <th />
                     </tr>
@@ -12644,6 +12674,9 @@ function SettingsPage({ user }: { user: User }) {
                                 ? "Låst til eget"
                                 : "Fri adgang"}
                           </Badge>
+                          {u.role !== "admin" && u.role !== "auditor" && u.store_scoped && (
+                            <small>Kun egen butiks sager</small>
+                          )}
                         </td>
                         <td>
                           <Badge tone={u.active ? "green" : "gray"}>
@@ -12662,7 +12695,7 @@ function SettingsPage({ user }: { user: User }) {
                                 kind="secondary"
                                 onClick={() => setWarehouseAccess(u)}
                               >
-                                Lageradgang
+                                Butik og lager
                               </Button>
                               <Button
                                 kind="secondary"
