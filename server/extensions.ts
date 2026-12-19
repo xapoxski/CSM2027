@@ -112,7 +112,17 @@ export async function initExtensions() {
   await refreshCompany();
 }
 
-export function registerExtensionRoutes(app: Express) {
+type PdfHelpers = {
+  pdfBuffer: (build: (doc: PDFKit.PDFDocument) => void) => Promise<Buffer>;
+  pdfTitle: (doc: PDFKit.PDFDocument, title: string, subtitle: string) => void;
+};
+const validId = (v: any) => {
+  const n = Number(String(v ?? "").replace(/^#|^S-?/i, "").trim());
+  return Number.isInteger(n) && n > 0 && n < 2147483647 ? n : null;
+};
+const isoDate = (v: any) => (/^\d{4}-\d{2}-\d{2}$/.test(String(v || "")) ? String(v) : new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Copenhagen" }));
+
+export function registerExtensionRoutes(app: Express, helpers: PdfHelpers) {
   // Offentlige oplysninger (navn, slogan, logo) til login-side og portaler
   app.get("/api/public/company", async (_req, res) => {
     const c = company();
@@ -148,6 +158,132 @@ export function registerExtensionRoutes(app: Express) {
     // Hold kassens firmanavn/CVR i sync, så bonner matcher
     await query("UPDATE pos_settings SET company_name=$1, vat_number=$2, updated_at=now() WHERE id=1", [name, vat]).catch(() => {});
     res.json(await refreshCompany());
+  });
+  registerLogisticsRoutes(app, helpers);
+}
+
+
+// ---------------------------------------------------------------------------
+// Logistik
+// ---------------------------------------------------------------------------
+const CLOSE_FROM = ["Ny", "Under diagnose", "Afventer reservedel", "Klar til afhentning", "Afventer kunde", "Afventer betaling"];
+function registerLogisticsRoutes(app: Express, helpers: PdfHelpers) {
+  /**
+   * Luk sager via scanning – trin 1: kontrollér sag og serienr./IMEI.
+   * Selve lukningen sker bagefter via det almindelige statusendepunkt,
+   * så lagertræk, hændelser og automatiske kundebeskeder er de samme.
+   */
+  app.post("/api/logistics/close-scan/prepare", requireAuth, async (req, res) => {
+    const id = validId(req.body.activity_id);
+    const serial = String(req.body.serial || "").trim();
+    if (!id) return res.status(400).json({ error: "Indtast eller scan sagsnummer" });
+    const a = (await query(
+      `SELECT a.id,a.status,a.closed,a.queue,a.priority,a.serial_number,a.vendor,a.product,a.repair_description,
+              COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ukendt kunde') customer_name
+       FROM activities a LEFT JOIN customers c ON c.id=a.customer_id WHERE a.id=$1`, [id])).rows[0];
+    if (!a) return res.status(404).json({ error: `Sag ${id} findes ikke` });
+    if (a.closed) return res.status(409).json({ error: `Sag ${id} er allerede lukket` });
+    if (!serial) return res.status(400).json({ error: "Indtast eller scan serienr./IMEI" });
+    const messages: { text: string; tone: "ok" | "warn" }[] = [];
+    const norm = (x: string) => x.replace(/[\s-]/g, "").toUpperCase();
+    if (!a.serial_number) {
+      await query("UPDATE activities SET serial_number=$1,updated_at=now() WHERE id=$2", [serial, id]);
+      await query("INSERT INTO activity_events(activity_id,type,title,body,created_by) VALUES($1,'updated','Serienr./IMEI registreret ved lukning',$2,$3)", [id, serial, req.user!.id]);
+      messages.push({ text: `Serienr. ${serial} registreret på sagen`, tone: "ok" });
+    } else if (norm(a.serial_number) !== norm(serial)) {
+      if (!req.body.confirm_new_serial)
+        return res.status(409).json({ error: `Sagen har serienr. ${a.serial_number}, men der er scannet ${serial}`, need_confirm: true });
+      await query("UPDATE activities SET serial_number=$1,updated_at=now() WHERE id=$2", [serial, id]);
+      await query("INSERT INTO activity_events(activity_id,type,title,body,created_by) VALUES($1,'updated','Serienr./IMEI ændret ved lukning (ombytning)',$2,$3)",
+        [id, `${a.serial_number} → ${serial}`, req.user!.id]);
+      messages.push({ text: `Nyt serienr. ${serial} (tidligere ${a.serial_number})`, tone: "warn" });
+    } else messages.push({ text: `Serienr. er ${a.serial_number}`, tone: "ok" });
+    if (!CLOSE_FROM.includes(a.status)) return res.status(409).json({ error: `Sag ${id} har status "${a.status}" og kan ikke lukkes herfra` });
+    const blockers = (await query(
+      "SELECT (SELECT count(*) FROM parts WHERE activity_id=$1 AND status IN ('Afventer bestilling','Afventer udlevering','Del bestilt','På vej','Bestilt'))::int open_parts,(SELECT count(*) FROM quotes WHERE activity_id=$1 AND status='Sendt')::int pending_quotes",
+      [id])).rows[0];
+    if (blockers.open_parts || blockers.pending_quotes)
+      return res.status(409).json({
+        error: `Sag ${id} har ${blockers.open_parts} aktive reservedelsbestilling(er) og ${blockers.pending_quotes} prisoverslag, der afventer svar`,
+      });
+    res.json({ activity: { ...a, serial_number: serial || a.serial_number }, messages });
+  });
+
+  const shipmentSelect = `SELECT sh.id,sh.shipment_number,sh.activity_id,sh.direction,sh.carrier,sh.service,sh.tracking_number,sh.status,
+      sh.recipient_name,sh.postal_code,sh.city,sh.package_count,sh.shipped_at,sh.created_at,
+      COALESCE(NULLIF(a.customer_name_snapshot,''),c.name) customer_name, st.id store_id, st.name store_name
+    FROM shipments sh JOIN activities a ON a.id=sh.activity_id LEFT JOIN customers c ON c.id=a.customer_id
+    LEFT JOIN users u ON u.id=a.assigned_to
+    LEFT JOIN stores st ON st.id=COALESCE(a.store_id,a.intake_store_id,u.store_id)`;
+  const dayQuery = (storeId: number | null, date: string, direction: string) =>
+    query(`${shipmentSelect}
+      WHERE sh.status IN ('Afsendt','Leveret') AND ($1::int IS NULL OR st.id=$1)
+        AND (sh.shipped_at AT TIME ZONE 'Europe/Copenhagen')::date=$2::date
+        AND ($3='' OR sh.direction=$3)
+      ORDER BY sh.carrier NULLS LAST, sh.shipped_at`, [storeId, date, direction]);
+
+  // Dagens forsendelser pr. afsenderbutik og dato
+  app.get("/api/logistics/shipments", requireAuth, async (req, res) => {
+    const storeId = validId(req.query.store_id), date = isoDate(req.query.date);
+    const direction = ["Udgående", "Indgående", "Retur"].includes(String(req.query.direction)) ? String(req.query.direction) : "";
+    res.json({ date, rows: (await dayQuery(storeId, date, direction)).rows });
+  });
+  // Find pakkeseddel (trackingnr., forsendelsesnr., sagsnr. eller modtager)
+  app.get("/api/logistics/shipments/search", requireAuth, async (req, res) => {
+    const q = String(req.query.q || "").trim();
+    if (q.length < 2) return res.json([]);
+    const compact = q.replace(/\s/g, "");
+    const r = await query(`${shipmentSelect}
+      WHERE replace(COALESCE(sh.tracking_number,''),' ','') ILIKE $1 OR sh.shipment_number ILIKE $1
+         OR sh.activity_id::text=$2 OR sh.recipient_name ILIKE $3
+      ORDER BY sh.created_at DESC LIMIT 100`, [`%${compact}%`, compact.replace(/^#/, ""), `%${q}%`]);
+    res.json(r.rows);
+  });
+  // Kvitteringsliste til fragtførerens underskrift
+  app.get("/api/logistics/shipments/day.pdf", requireAuth, async (req, res) => {
+    const storeId = validId(req.query.store_id), date = isoDate(req.query.date);
+    const rows = (await dayQuery(storeId, date, "Udgående")).rows;
+    const store = storeId ? (await query("SELECT * FROM stores WHERE id=$1", [storeId])).rows[0] : null;
+    const dk = new Date(date + "T12:00:00").toLocaleDateString("da-DK", { day: "numeric", month: "long", year: "numeric" });
+    const buffer = await helpers.pdfBuffer((doc) => {
+      helpers.pdfTitle(doc, "Afhentningskvittering", `${store ? store.name + " · " : ""}Udgående forsendelser ${dk}`);
+      const left = 48;
+      doc.font("Helvetica").fontSize(9).fillColor("#26384d")
+        .text("Ovenstående fragtfører kvitterer for afhentning af nedenstående pakker.", left, doc.y, { width: 499 })
+        .moveDown(0.6)
+        .font("Helvetica-Bold").text(`Pakker i alt: ${rows.reduce((t: number, r: any) => t + Number(r.package_count || 1), 0)}  ·  Forsendelser: ${rows.length}`)
+        .moveDown(0.8);
+      const cols = [0, 150, 245, 395, 450], widths = [150, 95, 150, 55, 49];
+      const head = () => {
+        const y = doc.y;
+        doc.rect(left, y, 499, 18).fill("#eaf1f8");
+        ["Pakkeseddel / tracking", "Fragtfirma", "Modtager", "Postnr.", "Sag"].forEach((t, n) =>
+          doc.font("Helvetica-Bold").fillColor("#34506d").fontSize(7.5).text(t.toUpperCase(), left + cols[n] + 4, y + 5, { width: widths[n] - 8 }));
+        doc.y = y + 22;
+      };
+      head();
+      if (!rows.length) doc.font("Helvetica").fontSize(9).fillColor("#718095").text("Ingen udgående forsendelser denne dag.", left, doc.y);
+      for (const r of rows) {
+        if (doc.y > 700) { doc.addPage(); head(); }
+        const y = doc.y;
+        const vals = [r.tracking_number || r.shipment_number, [r.carrier, r.service].filter(Boolean).join(" · ") || "—", r.recipient_name || r.customer_name || "—", r.postal_code || "—", `#${r.activity_id}`];
+        vals.forEach((v, n) => doc.font("Helvetica").fillColor("#26384d").fontSize(8.5).text(String(v), left + cols[n] + 4, y, { width: widths[n] - 8 }));
+        const h = Math.max(14, doc.heightOfString(String(vals[0]), { width: widths[0] - 8 }), doc.heightOfString(String(vals[2]), { width: widths[2] - 8 })) + 4;
+        doc.strokeColor("#e3e8ee").moveTo(left, y + h).lineTo(left + 499, y + h).stroke();
+        doc.y = y + h + 3;
+      }
+      if (doc.y > 650) doc.addPage();
+      doc.moveDown(3);
+      const y = doc.y;
+      doc.strokeColor("#26384d").moveTo(left, y + 30).lineTo(left + 220, y + 30).stroke();
+      doc.moveTo(left + 279, y + 30).lineTo(left + 499, y + 30).stroke();
+      doc.font("Helvetica").fontSize(8).fillColor("#607086")
+        .text("Fragtførerens underskrift", left, y + 34, { width: 220 })
+        .text(`Dato og klokkeslæt · ${dk}`, left + 279, y + 34, { width: 220 });
+    });
+    res.setHeader("Content-Type", "application/pdf");
+    res.setHeader("Content-Disposition", `inline; filename=afhentning-${date}.pdf`);
+    res.end(buffer);
   });
 }
 

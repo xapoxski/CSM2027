@@ -1,5 +1,5 @@
 // Udvidelser til csm2026: firmaoplysninger, logistik m.m.
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Building2, Check, CircleAlert, ImagePlus, Trash2 } from "lucide-react";
 import { api } from "./api";
 
@@ -202,3 +202,347 @@ export function CompanyMark({ children }: { children: ReactNode }) {
 let lastCompanyName = "FixPhone";
 loadCompany().then((c) => (lastCompanyName = c.company_name));
 export const companyNameSync = () => lastCompanyName;
+
+// ---------------------------------------------------------------------------
+// Logistik: Luk sager (scan), Dagens forsendelser, Find pakkeseddel
+// ---------------------------------------------------------------------------
+const CLOSE_CODES = ["Repareret", "Ombyttet", "Ingen fejl fundet", "Afvist af kunde", "Kan ikke repareres", "Krediteret", "Annulleret"];
+type Remark = { text: string; tone: "ok" | "warn" | "err" };
+const lsGet = (k: string, d: string) => {
+  try {
+    return localStorage.getItem(k) ?? d;
+  } catch {
+    return d;
+  }
+};
+const lsSet = (k: string, v: string) => {
+  try {
+    localStorage.setItem(k, v);
+  } catch {}
+};
+const today = () => new Date().toLocaleDateString("sv-SE");
+const dt = (v?: string) => (v ? new Date(v).toLocaleString("da-DK", { dateStyle: "short", timeStyle: "short" }) : "—");
+
+function CloseScan({ openActivity }: { openActivity: (id: number) => void }) {
+  const [caseNo, setCaseNo] = useState(""),
+    [serial, setSerial] = useState(""),
+    [closeCode, setCloseCode] = useState(lsGet("csm.close.code", "Repareret")),
+    [label, setLabel] = useState(lsGet("csm.close.label", "0") === "1"),
+    [report, setReport] = useState(lsGet("csm.close.report", "uden")),
+    [busy, setBusy] = useState(false),
+    [remarks, setRemarks] = useState<Remark[]>([]),
+    [lastId, setLastId] = useState<number>(),
+    [log, setLog] = useState<{ id: number; text: string; ok: boolean; at: string }[]>([]);
+  const caseRef = useRef<HTMLInputElement>(null),
+    serialRef = useRef<HTMLInputElement>(null);
+  useEffect(() => caseRef.current?.focus(), []);
+  async function run(confirmNew = false) {
+    if (busy) return;
+    setBusy(true);
+    lsSet("csm.close.code", closeCode);
+    lsSet("csm.close.label", label ? "1" : "0");
+    lsSet("csm.close.report", report);
+    // Åbn udskriftsvinduer synkront, så pop-up-blokering ikke rammer
+    const wReport = report ? window.open("about:blank", "_blank") : null;
+    const wLabel = label ? window.open("about:blank", "_blank") : null;
+    const out: Remark[] = [];
+    try {
+      const prep = await api<any>("/logistics/close-scan/prepare", {
+        method: "POST",
+        body: JSON.stringify({ activity_id: caseNo, serial, confirm_new_serial: confirmNew }),
+      });
+      const a = prep.activity;
+      await api(`/activities/${a.id}/status`, {
+        method: "POST",
+        body: JSON.stringify({ status: "Afsluttet", close_code: closeCode, queue: a.queue, priority: a.priority, note: "Lukket via scanning i Logistik" }),
+      });
+      out.push({ text: `Sag ${a.id} er lukket (${closeCode})`, tone: "ok" });
+      prep.messages.forEach((m: any) => out.push({ text: m.text, tone: m.tone }));
+      if (wReport) {
+        wReport.location.href = `/api/activities/${a.id}/report.pdf?type=service&prices=${report === "med" ? 1 : 0}`;
+        out.push({ text: `Servicerapport ${report} pris sendt til udskrift`, tone: "ok" });
+      }
+      if (wLabel) {
+        wLabel.location.href = `/api/activities/${a.id}/label.print`;
+        out.push({ text: "Label sendt til udskrift", tone: "ok" });
+      }
+      if ((report && !wReport) || (label && !wLabel)) out.push({ text: "Browseren blokerede udskriftsvinduet – tillad pop-ups for CSM", tone: "warn" });
+      setLastId(a.id);
+      setLog((l) => [{ id: a.id, text: `${a.customer_name} · ${[a.vendor, a.product].filter(Boolean).join(" ")}`, ok: true, at: new Date().toISOString() }, ...l].slice(0, 25));
+      setCaseNo("");
+      setSerial("");
+      setTimeout(() => caseRef.current?.focus(), 0);
+    } catch (e: any) {
+      wReport?.close();
+      wLabel?.close();
+      if (/men der er scannet/.test(e.message) && window.confirm(`${e.message}.\n\nEr enheden ombyttet? Tryk OK for at registrere det nye serienr. og lukke sagen.`)) {
+        setBusy(false);
+        return run(true);
+      }
+      out.push({ text: e.message, tone: "err" });
+      setTimeout(() => serialRef.current?.select(), 0);
+    } finally {
+      setRemarks(out);
+      setBusy(false);
+    }
+  }
+  const allOk = remarks.length > 0 && remarks.every((r) => r.tone !== "err");
+  return (
+    <div className="scan-layout">
+      <form
+        className="card scan-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void run();
+        }}
+      >
+        <p className="scan-help">Indtast eller scan stregkoder på sagsnr. og serienr./IMEI. Enter i sagsfeltet hopper videre til serienummer.</p>
+        <XField label="Sag">
+          <input
+            ref={caseRef}
+            value={caseNo}
+            onChange={(e) => setCaseNo(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                serialRef.current?.focus();
+              }
+            }}
+            placeholder="Scan sagsnummer"
+            autoComplete="off"
+            inputMode="numeric"
+          />
+        </XField>
+        <XField label="Serienr. / IMEI">
+          <input ref={serialRef} value={serial} onChange={(e) => setSerial(e.target.value)} placeholder="Scan serienr./IMEI" autoComplete="off" />
+        </XField>
+        <XField label="Lukkekode">
+          <select value={closeCode} onChange={(e) => setCloseCode(e.target.value)}>
+            {CLOSE_CODES.map((c) => (
+              <option key={c}>{c}</option>
+            ))}
+          </select>
+        </XField>
+        <label className="scan-check">
+          <input type="checkbox" checked={label} onChange={(e) => setLabel(e.target.checked)} /> Udskriv label
+        </label>
+        <div className="scan-radio">
+          <span>Udskriv servicerapport</span>
+          {[
+            ["uden", "uden pris"],
+            ["med", "med pris"],
+            ["", "ingen"],
+          ].map(([v, t]) => (
+            <label key={v}>
+              <input type="radio" name="report" checked={report === v} onChange={() => setReport(v)} /> {t}
+            </label>
+          ))}
+        </div>
+        <XButton disabled={busy || !caseNo.trim() || !serial.trim()}>{busy ? "Lukker…" : "Luk sag"}</XButton>
+      </form>
+      <section className="scan-remarks">
+        <h2>Bemærkninger</h2>
+        {!remarks.length && <p className="scan-idle">Klar til scanning…</p>}
+        {remarks.map((r, n) => (
+          <div key={n} className={`scan-remark ${r.tone}`}>
+            <span>{r.tone === "err" ? "✗" : r.tone === "warn" ? "!" : "✓"}</span>
+            {r.text}
+          </div>
+        ))}
+        {allOk && <div className="scan-smiley">😇</div>}
+        {lastId && allOk && (
+          <XButton kind="ghost" type="button" onClick={() => openActivity(lastId)}>
+            Åbn sag #{lastId}
+          </XButton>
+        )}
+        {log.length > 0 && (
+          <div className="scan-log">
+            <h3>Lukket i denne session ({log.length})</h3>
+            {log.map((l) => (
+              <button type="button" key={l.id + l.at} onClick={() => openActivity(l.id)}>
+                <b>#{l.id}</b> {l.text} <small>{dt(l.at)}</small>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+function ShipmentTable({ rows, openActivity }: { rows: any[]; openActivity: (id: number) => void }) {
+  if (!rows.length) return <p className="scan-idle">Ingen forsendelser fundet.</p>;
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Pakkeseddel / tracking</th>
+            <th>Fragtfirma</th>
+            <th>Retning</th>
+            <th>Modtager</th>
+            <th>Sag</th>
+            <th>Butik</th>
+            <th>Status</th>
+            <th>Afsendt</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.id}>
+              <td className="mono">
+                <b>{r.tracking_number || "—"}</b>
+                <small>{r.shipment_number}</small>
+              </td>
+              <td>{[r.carrier, r.service].filter(Boolean).join(" · ") || "—"}</td>
+              <td>{r.direction}</td>
+              <td>
+                {r.recipient_name || r.customer_name || "—"}
+                <small>{[r.postal_code, r.city].filter(Boolean).join(" ")}</small>
+              </td>
+              <td>
+                <button className="text-button" onClick={() => openActivity(r.activity_id)}>
+                  #{r.activity_id}
+                </button>
+              </td>
+              <td>{r.store_name || "—"}</td>
+              <td>{r.status}</td>
+              <td>{dt(r.shipped_at)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function DayShipments({ openActivity }: { openActivity: (id: number) => void }) {
+  const [stores, setStores] = useState<any[]>([]),
+    [storeId, setStoreId] = useState(lsGet("csm.ship.store", "")),
+    [date, setDate] = useState(today()),
+    [direction, setDirection] = useState("Udgående"),
+    [rows, setRows] = useState<any[]>([]),
+    [error, setError] = useState("");
+  useEffect(() => {
+    api<any[]>("/stores").then((s) => setStores(s.filter((x) => x.active !== false)));
+  }, []);
+  useEffect(() => {
+    lsSet("csm.ship.store", storeId);
+    api<any>(`/logistics/shipments?store_id=${storeId}&date=${date}&direction=${encodeURIComponent(direction)}`)
+      .then((r) => {
+        setRows(r.rows);
+        setError("");
+      })
+      .catch((e) => setError(e.message));
+  }, [storeId, date, direction]);
+  const packages = rows.reduce((t, r) => t + Number(r.package_count || 1), 0);
+  const storeName = stores.find((s) => String(s.id) === storeId)?.name;
+  return (
+    <section className="card activity-card">
+      <div className="card-head">
+        <div>
+          <h2>Dagens forsendelser</h2>
+          <p>
+            Der er {date === today() ? "i dag" : `den ${new Date(date + "T12:00").toLocaleDateString("da-DK")}`} sendt <b>{packages}</b> pakke(r)
+            {storeName ? ` fra ${storeName}` : ""}.
+          </p>
+        </div>
+        <XButton kind="secondary" type="button" onClick={() => window.open(`/api/logistics/shipments/day.pdf?store_id=${storeId}&date=${date}`, "_blank")}>
+          Udskriv kvitteringsliste
+        </XButton>
+      </div>
+      <div className="form-grid logistics-filters">
+        <XField label="Afsender (butik)">
+          <select value={storeId} onChange={(e) => setStoreId(e.target.value)}>
+            <option value="">Alle butikker</option>
+            {stores.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </XField>
+        <XField label="Dato">
+          <input type="date" value={date} onChange={(e) => setDate(e.target.value || today())} />
+        </XField>
+        <XField label="Retning">
+          <select value={direction} onChange={(e) => setDirection(e.target.value)}>
+            <option value="">Alle</option>
+            <option>Udgående</option>
+            <option>Indgående</option>
+            <option>Retur</option>
+          </select>
+        </XField>
+      </div>
+      <Notice error={error} />
+      <ShipmentTable rows={rows} openActivity={openActivity} />
+    </section>
+  );
+}
+
+function FindShipment({ openActivity }: { openActivity: (id: number) => void }) {
+  const [q, setQ] = useState(""),
+    [rows, setRows] = useState<any[]>(),
+    [error, setError] = useState("");
+  async function search(e?: FormEvent) {
+    e?.preventDefault();
+    if (q.trim().length < 2) return;
+    try {
+      setRows(await api<any[]>(`/logistics/shipments/search?q=${encodeURIComponent(q.trim())}`));
+      setError("");
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
+  return (
+    <section className="card activity-card">
+      <div className="card-head">
+        <div>
+          <h2>Find pakkeseddel</h2>
+          <p>Søg på tracking-/pakkenummer (mellemrum ignoreres), forsendelsesnr., sagsnr. eller modtager.</p>
+        </div>
+      </div>
+      <form className="logistics-search" onSubmit={search}>
+        <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Scan eller skriv pakkenummer…" />
+        <XButton disabled={q.trim().length < 2}>Søg</XButton>
+      </form>
+      <Notice error={error} />
+      {rows && <ShipmentTable rows={rows} openActivity={openActivity} />}
+    </section>
+  );
+}
+
+export function LogisticsPage({ openActivity }: { openActivity: (id: number) => void }) {
+  const [tab, setTab] = useState(lsGet("csm.logistics.tab", "close"));
+  const tabs: [string, string][] = [
+    ["close", "Luk sager"],
+    ["day", "Dagens forsendelser"],
+    ["find", "Find pakkeseddel"],
+  ];
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <span className="kicker">LOGISTIK</span>
+          <h1>Logistik</h1>
+          <p>Luk sager med scanner, følg dagens forsendelser og find pakkesedler.</p>
+        </div>
+      </div>
+      <div className="logistics-tabs">
+        {tabs.map(([k, t]) => (
+          <button
+            key={k}
+            className={tab === k ? "active" : ""}
+            onClick={() => {
+              setTab(k);
+              lsSet("csm.logistics.tab", k);
+            }}
+          >
+            {t}
+          </button>
+        ))}
+      </div>
+      {tab === "close" ? <CloseScan openActivity={openActivity} /> : tab === "day" ? <DayShipments openActivity={openActivity} /> : <FindShipment openActivity={openActivity} />}
+    </>
+  );
+}

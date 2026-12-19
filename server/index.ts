@@ -5878,16 +5878,6 @@ app.post("/api/activities/:id/shipments", requireAuth, async (req, res) => {
       req.user!.id,
     ],
   );
-  if (status === "Annulleret") {
-    await query(
-      "UPDATE parts SET status='Annulleret',updated_at=now() WHERE type='freight_label' AND reference=$1",
-      [`shipment-label:${r.rows[0].id}`],
-    );
-    await query(
-      "UPDATE activities SET intake_label_price=COALESCE((SELECT sum(unit_price*quantity) FROM parts WHERE activity_id=$1 AND type='freight_label' AND status='Ydelse'),0),updated_at=now() WHERE id=$1",
-      [r.rows[0].activity_id],
-    );
-  }
   res.status(201).json(r.rows[0]);
 });
 app.post("/api/shipments/:id/action", requireAuth, async (req, res) => {
@@ -5921,6 +5911,16 @@ app.post("/api/shipments/:id/action", requireAuth, async (req, res) => {
       req.user!.id,
     ],
   );
+  if (status === "Annulleret") {
+    await query(
+      "UPDATE parts SET status='Annulleret',updated_at=now() WHERE type='freight_label' AND reference=$1",
+      [`shipment-label:${r.rows[0].id}`],
+    );
+    await query(
+      "UPDATE activities SET intake_label_price=COALESCE((SELECT sum(unit_price*quantity) FROM parts WHERE activity_id=$1 AND type='freight_label' AND status='Ydelse'),0),updated_at=now() WHERE id=$1",
+      [r.rows[0].activity_id],
+    );
+  }
   if (status === "Betalt") {
     const integration = (await query("SELECT provider,enabled FROM freight_integrations WHERE id=1")).rows[0];
     if (integration?.provider === "GLS direkte" && integration.enabled) {
@@ -7151,7 +7151,7 @@ app.patch("/api/users/:id", requireAuth, async (req, res) => {
   res.json(r.rows[0]);
 });
 
-registerExtensionRoutes(app);
+registerExtensionRoutes(app, { pdfBuffer, pdfTitle });
 registerPosRoutes(app);
 app.use(express.static(path.join(process.cwd(), "dist")));
 app.use((_req, res) =>

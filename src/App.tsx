@@ -46,11 +46,12 @@ import {
   Users,
   Wrench,
   X,
+  Truck,
 } from "lucide-react";
 import { api, date, money } from "./api";
 import type { Activity, Lookups, User } from "./types";
 import PosPage from "./PosPage";
-import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, companyNameSync } from "./Extensions";
+import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, companyNameSync } from "./Extensions";
 import { PartnerPortalPage, PublicIntakePage, PublicPhotoUploadPage, PublicQuoteResponsePage } from "./ExternalPortals";
 
 type Page =
@@ -63,6 +64,7 @@ type Page =
   | "parts"
   | "warehouses"
   | "pos"
+  | "logistics"
   | "part-history"
   | "invoices"
   | "ai-control"
@@ -335,6 +337,7 @@ function Sidebar({
       ["parts", "Reservedele", Boxes],
       ["warehouses", "Lagre", Package],
       ["pos", "Kasse", ShoppingCart],
+      ["logistics", "Logistik", Truck],
       ["part-history", "Reservedelshistorik", Archive],
       ["invoices", "Fakturering", FileText],
       ["ai-control", "Kontrolagent", Sparkles],
@@ -12793,6 +12796,8 @@ function InternalApp() {
       <WarehousesPage user={user} openActivity={openActivity} />
     ) : page === "pos" ? (
       <PosPage user={user} />
+    ) : page === "logistics" ? (
+      <LogisticsPage openActivity={openActivity} />
     ) : page === "part-history" ? (
       <PartsHistoryPage openActivity={openActivity} />
     ) : page === "invoices" && canFinance ? (

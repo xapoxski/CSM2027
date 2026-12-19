@@ -66,3 +66,29 @@
 .company-logo-field label.button{cursor:pointer}
 .company-actions{display:flex;justify-content:flex-end;align-items:center;gap:14px;padding:0 25px 22px;flex-wrap:wrap}
 .company-actions .error,.company-actions .success-note{margin:0;flex:1}
+/* Logistik */
+.logistics-tabs{display:flex;gap:6px;margin:0 0 18px;flex-wrap:wrap}
+.logistics-tabs button{border:1px solid var(--line);background:#fff;border-radius:10px;padding:9px 16px;font:inherit;font-weight:600;color:#334155;cursor:pointer}
+.logistics-tabs button.active{background:var(--navy);border-color:var(--navy);color:#fff}
+.scan-layout{display:grid;grid-template-columns:minmax(300px,440px) 1fr;gap:22px;align-items:start}
+@media(max-width:900px){.scan-layout{grid-template-columns:1fr}}
+.scan-form{padding:22px;display:flex;flex-direction:column;gap:14px}
+.scan-form input:not([type=checkbox]):not([type=radio]){font-size:18px;padding:12px 14px;letter-spacing:.02em}
+.scan-help{margin:0;color:var(--muted);font-size:13px}
+.scan-check,.scan-radio label{display:flex;align-items:center;gap:8px;font-size:14px}
+.scan-radio{display:flex;flex-direction:column;gap:6px}
+.scan-radio>span{font-size:12px;font-weight:600;color:var(--muted)}
+.scan-remarks h2{margin:4px 0 12px}
+.scan-idle{color:var(--muted)}
+.scan-remark{display:flex;align-items:center;gap:14px;padding:12px 16px;border-radius:12px;margin-bottom:8px;font-size:17px;font-weight:600;background:#ecfdf3;color:#166534}
+.scan-remark span{font-size:24px;width:28px;text-align:center}
+.scan-remark.warn{background:#fffbeb;color:#92400e}
+.scan-remark.err{background:#fef2f2;color:#b91c1c}
+.scan-smiley{font-size:72px;text-align:center;margin:10px 0}
+.scan-log{margin-top:22px}
+.scan-log h3{font-size:13px;color:var(--muted);margin:0 0 8px}
+.scan-log button{display:flex;gap:8px;width:100%;text-align:left;background:#fff;border:1px solid var(--line);border-radius:9px;padding:8px 12px;margin-bottom:6px;font:inherit;cursor:pointer;align-items:center}
+.scan-log small{margin-left:auto;color:var(--muted)}
+.logistics-filters{grid-template-columns:repeat(3,1fr)!important}
+.logistics-search{display:flex;gap:10px;padding:0 25px 18px}
+.logistics-search input{flex:1;font-size:16px;padding:11px 14px}
