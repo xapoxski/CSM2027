@@ -576,3 +576,361 @@ export function SerialDuplicateWarning({ serial }: { serial: string }) {
     </div>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Fejlsøgningsflows ("Spørge Jørgen")
+// ---------------------------------------------------------------------------
+type FlowStep = { id: number; title: string; text?: string; yes_step_id?: number; no_step_id?: number; next_step_id?: number; is_result: boolean };
+export function TroubleshootingPanel({ activityId, onSaved }: { activityId: number; onSaved: () => void }) {
+  const [flows, setFlows] = useState<any[]>([]),
+    [flow, setFlow] = useState<any>(),
+    [path, setPath] = useState<{ step_id: number; title: string; answer: string }[]>([]),
+    [current, setCurrent] = useState<FlowStep>(),
+    [note, setNote] = useState(""),
+    [runs, setRuns] = useState<any[]>([]),
+    [error, setError] = useState(""),
+    [notice, setNotice] = useState("");
+  const loadRuns = () => api<any[]>(`/activities/${activityId}/troubleshooting-runs`).then(setRuns).catch(() => {});
+  useEffect(() => {
+    api<any[]>("/troubleshooting/flows").then(setFlows).catch((e) => setError(e.message));
+    void loadRuns();
+  }, [activityId]);
+  const steps = new Map<number, FlowStep>((flow?.steps || []).map((x: FlowStep) => [x.id, x]));
+  async function start(id: string) {
+    setError("");
+    setNotice("");
+    setPath([]);
+    setNote("");
+    if (!id) return setFlow(undefined);
+    const f = await api<any>(`/troubleshooting/flows/${id}`);
+    setFlow(f);
+    setCurrent(f.steps.find((x: FlowStep) => x.id === f.start_step_id));
+  }
+  function answer(a: "Ja" | "Nej" | "Næste") {
+    if (!current) return;
+    const nextId = a === "Ja" ? current.yes_step_id : a === "Nej" ? current.no_step_id : current.next_step_id;
+    if (!nextId) return;
+    setPath((p) => [...p, { step_id: current.id, title: current.title, answer: a }]);
+    setCurrent(steps.get(nextId));
+  }
+  function back() {
+    const last = path[path.length - 1];
+    if (!last) return;
+    setPath((p) => p.slice(0, -1));
+    setCurrent(steps.get(last.step_id));
+  }
+  async function save() {
+    setError("");
+    try {
+      await api("/troubleshooting/runs", { method: "POST", body: JSON.stringify({ flow_id: flow.id, activity_id: activityId, path, note }) });
+      setNotice("Fejlsøgningen er gemt i sagens historik.");
+      setFlow(undefined);
+      setCurrent(undefined);
+      setPath([]);
+      await loadRuns();
+      onSaved();
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
+  return (
+    <section className="info-card troubleshooting">
+      <div className="card-head">
+        <div>
+          <h2>Fejlsøgning</h2>
+          <p>Følg et fejlsøgningsflow trin for trin. Forløb og resultat gemmes i sagens historik.</p>
+        </div>
+      </div>
+      <div className="ts-start">
+        <select value={flow?.id || ""} onChange={(e) => start(e.target.value)}>
+          <option value="">Vælg fejlsøgningsflow…</option>
+          {flows.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+              {f.vendor ? ` · ${f.vendor}` : ""}
+            </option>
+          ))}
+        </select>
+      </div>
+      <Notice error={error} notice={notice} />
+      {flow && current && (
+        <div className={`ts-step ${current.is_result ? "result" : ""}`}>
+          {path.length > 0 && (
+            <ol className="ts-path">
+              {path.map((p, n) => (
+                <li key={n}>
+                  {p.title} <b>→ {p.answer}</b>
+                </li>
+              ))}
+            </ol>
+          )}
+          <span className="kicker">{current.is_result ? "RESULTAT" : `TRIN ${path.length + 1}`}</span>
+          <h3>{current.title}</h3>
+          {current.text && <p>{current.text}</p>}
+          {current.is_result ? (
+            <>
+              <textarea rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Egen bemærkning (valgfri)" />
+              <div className="ts-actions">
+                <XButton kind="ghost" type="button" onClick={back}>
+                  ← Tilbage
+                </XButton>
+                <XButton type="button" onClick={save}>
+                  Gem i sagen
+                </XButton>
+              </div>
+            </>
+          ) : (
+            <div className="ts-actions">
+              {path.length > 0 && (
+                <XButton kind="ghost" type="button" onClick={back}>
+                  ← Tilbage
+                </XButton>
+              )}
+              {current.yes_step_id && (
+                <XButton type="button" onClick={() => answer("Ja")}>
+                  Ja
+                </XButton>
+              )}
+              {current.no_step_id && (
+                <XButton kind="secondary" type="button" onClick={() => answer("Nej")}>
+                  Nej
+                </XButton>
+              )}
+              {current.next_step_id && (
+                <XButton kind="secondary" type="button" onClick={() => answer("Næste")}>
+                  Næste →
+                </XButton>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+      {runs.length > 0 && (
+        <div className="ts-runs">
+          <h3>Tidligere fejlsøgning på sagen</h3>
+          {runs.map((r) => (
+            <details key={r.id}>
+              <summary>
+                <b>{r.flow_name}</b> · {r.result_title} <small>{dt(r.created_at)} · {r.user_name}</small>
+              </summary>
+              <ol>
+                {r.path.map((p: any, n: number) => (
+                  <li key={n}>
+                    {p.title} <b>→ {p.answer}</b>
+                  </li>
+                ))}
+              </ol>
+              {r.result_text && <p className="ts-result-text">{r.result_text}</p>}
+            </details>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+type EditStep = { key: string; title: string; text: string; yes: string; no: string; next: string; result: boolean };
+let stepCounter = 0;
+const newKey = () => `n${Date.now().toString(36)}${stepCounter++}`;
+function FlowEditor({ id, close, saved }: { id?: number; close: () => void; saved: () => void }) {
+  const [f, setF] = useState<any>({ name: "", description: "", vendor: "", active: true, start_key: "" }),
+    [steps, setSteps] = useState<EditStep[]>([]),
+    [error, setError] = useState("");
+  useEffect(() => {
+    if (!id) {
+      const k1 = newKey(), k2 = newKey(), k3 = newKey();
+      setSteps([
+        { key: k1, title: "", text: "", yes: k2, no: k3, next: "", result: false },
+        { key: k2, title: "Resultat: ", text: "", yes: "", no: "", next: "", result: true },
+        { key: k3, title: "Resultat: ", text: "", yes: "", no: "", next: "", result: true },
+      ]);
+      setF((x: any) => ({ ...x, start_key: k1 }));
+      return;
+    }
+    api<any>(`/troubleshooting/flows/${id}`).then((x) => {
+      setF({ name: x.name, description: x.description || "", vendor: x.vendor || "", active: x.active, start_key: String(x.start_step_id || "") });
+      setSteps(
+        x.steps.map((st: any) => ({
+          key: String(st.id),
+          title: st.title,
+          text: st.text || "",
+          yes: st.yes_step_id ? String(st.yes_step_id) : "",
+          no: st.no_step_id ? String(st.no_step_id) : "",
+          next: st.next_step_id ? String(st.next_step_id) : "",
+          result: st.is_result,
+        })),
+      );
+    });
+  }, [id]);
+  const upd = (key: string, patch: Partial<EditStep>) => setSteps((s) => s.map((x) => (x.key === key ? { ...x, ...patch } : x)));
+  const remove = (key: string) =>
+    setSteps((s) => s.filter((x) => x.key !== key).map((x) => ({ ...x, yes: x.yes === key ? "" : x.yes, no: x.no === key ? "" : x.no, next: x.next === key ? "" : x.next })));
+  const label = (k: string) => {
+    const n = steps.findIndex((x) => x.key === k);
+    return n < 0 ? "" : `${n + 1}. ${steps[n].title || "(uden titel)"}`;
+  };
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    try {
+      await api(id ? `/troubleshooting/flows/${id}` : "/troubleshooting/flows", { method: id ? "PUT" : "POST", body: JSON.stringify({ ...f, steps }) });
+      saved();
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
+  const target = (st: EditStep, k: "yes" | "no" | "next", text: string) => (
+    <label>
+      <span>{text}</span>
+      <select value={st[k]} onChange={(e) => upd(st.key, { [k]: e.target.value } as any)} disabled={st.result}>
+        <option value="">—</option>
+        {steps
+          .filter((x) => x.key !== st.key)
+          .map((x) => (
+            <option key={x.key} value={x.key}>
+              {label(x.key)}
+            </option>
+          ))}
+      </select>
+    </label>
+  );
+  return (
+    <div className="modal-backdrop">
+      <form className="modal wide-modal flow-editor" onSubmit={submit}>
+        <div className="modal-head">
+          <div>
+            <span className="kicker">FEJLSØGNINGSFLOW</span>
+            <h2>{id ? "Rediger flow" : "Nyt flow"}</h2>
+          </div>
+          <button type="button" onClick={close}>
+            ✕
+          </button>
+        </div>
+        <div className="form-grid">
+          <XField label="Navn">
+            <input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Fx Telefonen tænder ikke" />
+          </XField>
+          <XField label="Fabrikat (valgfri)">
+            <input value={f.vendor} onChange={(e) => setF({ ...f, vendor: e.target.value })} placeholder="Fx Apple" />
+          </XField>
+          <XField label="Beskrivelse" wide>
+            <input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
+          </XField>
+          <XField label="Starttrin">
+            <select value={f.start_key} onChange={(e) => setF({ ...f, start_key: e.target.value })}>
+              {steps.map((x) => (
+                <option key={x.key} value={x.key}>
+                  {label(x.key)}
+                </option>
+              ))}
+            </select>
+          </XField>
+          <label className="field">
+            <span>Status</span>
+            <select value={f.active ? "1" : "0"} onChange={(e) => setF({ ...f, active: e.target.value === "1" })}>
+              <option value="1">Aktiv</option>
+              <option value="0">Inaktiv</option>
+            </select>
+          </label>
+        </div>
+        <div className="flow-steps">
+          {steps.map((st, n) => (
+            <div key={st.key} className={`flow-step ${st.result ? "result" : ""}`}>
+              <div className="flow-step-head">
+                <b>{n + 1}</b>
+                <input required value={st.title} onChange={(e) => upd(st.key, { title: e.target.value })} placeholder={st.result ? "Resultat: …" : "Spørgsmål"} />
+                <label className="flow-result-toggle">
+                  <input type="checkbox" checked={st.result} onChange={(e) => upd(st.key, { result: e.target.checked })} /> Resultat
+                </label>
+                <button type="button" className="text-button" onClick={() => remove(st.key)} disabled={steps.length < 2}>
+                  Slet
+                </button>
+              </div>
+              <textarea rows={2} value={st.text} onChange={(e) => upd(st.key, { text: e.target.value })} placeholder={st.result ? "Anbefalet handling" : "Forklaring / hvad skal teknikeren tjekke?"} />
+              {!st.result && (
+                <div className="flow-targets">
+                  {target(st, "yes", "Ja →")}
+                  {target(st, "no", "Nej →")}
+                  {target(st, "next", "Næste →")}
+                </div>
+              )}
+            </div>
+          ))}
+          <XButton kind="secondary" type="button" onClick={() => setSteps((s) => [...s, { key: newKey(), title: "", text: "", yes: "", no: "", next: "", result: false }])}>
+            + Tilføj trin
+          </XButton>
+        </div>
+        <Notice error={error} />
+        <div className="modal-actions">
+          <XButton type="button" kind="ghost" onClick={close}>
+            Annuller
+          </XButton>
+          <XButton>Gem flow</XButton>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+export function TroubleshootingSettings() {
+  const [flows, setFlows] = useState<any[]>([]),
+    [editing, setEditing] = useState<number | "new">();
+  const load = () => api<any[]>("/troubleshooting/flows?all=1").then(setFlows);
+  useEffect(() => {
+    void load();
+  }, []);
+  return (
+    <section className="card activity-card">
+      <div className="card-head">
+        <div>
+          <h2>Fejlsøgningsflows (“Spørge Jørgen”)</h2>
+          <p>Beslutningstræer med Ja/Nej-spørgsmål, som teknikere kan følge under fanen Fejlsøgning på en sag.</p>
+        </div>
+        <XButton onClick={() => setEditing("new")}>+ Nyt flow</XButton>
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Flow</th>
+              <th>Fabrikat</th>
+              <th>Trin</th>
+              <th>Brugt</th>
+              <th>Status</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {flows.map((f) => (
+              <tr key={f.id}>
+                <td>
+                  <b>{f.name}</b>
+                  <small>{f.description}</small>
+                </td>
+                <td>{f.vendor || "Alle"}</td>
+                <td>{f.step_count}</td>
+                <td>{f.run_count} gange</td>
+                <td>{f.active ? "Aktiv" : "Inaktiv"}</td>
+                <td>
+                  <XButton kind="ghost" onClick={() => setEditing(f.id)}>
+                    Rediger
+                  </XButton>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {editing && (
+        <FlowEditor
+          id={editing === "new" ? undefined : editing}
+          close={() => setEditing(undefined)}
+          saved={() => {
+            setEditing(undefined);
+            void load();
+          }}
+        />
+      )}
+    </section>
+  );
+}

@@ -110,6 +110,94 @@ export async function initExtensions() {
     FROM pos_settings p WHERE c.id = 1 AND c.vat_number IS NULL AND p.vat_number IS NOT NULL
   `).catch(() => {});
   await refreshCompany();
+  await initTroubleshooting();
+}
+
+// ---------------------------------------------------------------------------
+// Fejlsøgningsflows ("Spørge Jørgen")
+// ---------------------------------------------------------------------------
+async function initTroubleshooting() {
+  await query(`
+    CREATE TABLE IF NOT EXISTS troubleshooting_flows (
+      id SERIAL PRIMARY KEY, name TEXT NOT NULL, description TEXT, vendor TEXT,
+      start_step_id INTEGER, active BOOLEAN NOT NULL DEFAULT true,
+      created_by INTEGER REFERENCES users(id), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS troubleshooting_steps (
+      id SERIAL PRIMARY KEY, flow_id INTEGER NOT NULL REFERENCES troubleshooting_flows(id) ON DELETE CASCADE,
+      title TEXT NOT NULL, text TEXT, yes_step_id INTEGER, no_step_id INTEGER, next_step_id INTEGER,
+      is_result BOOLEAN NOT NULL DEFAULT false, sort INTEGER NOT NULL DEFAULT 0
+    );
+    CREATE TABLE IF NOT EXISTS troubleshooting_runs (
+      id SERIAL PRIMARY KEY, flow_id INTEGER NOT NULL REFERENCES troubleshooting_flows(id),
+      activity_id INTEGER REFERENCES activities(id) ON DELETE CASCADE, user_id INTEGER REFERENCES users(id),
+      path JSONB NOT NULL DEFAULT '[]', result_title TEXT, result_text TEXT, created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE INDEX IF NOT EXISTS idx_troubleshooting_runs_activity ON troubleshooting_runs(activity_id);
+  `);
+  const has = await query("SELECT 1 FROM troubleshooting_flows LIMIT 1");
+  if (!has.rowCount) await saveFlow(null, { name: "Telefonen tænder ikke", description: "Grundlæggende fejlsøgning af enhed uden strøm", vendor: null, active: true, start_key: "a", steps: exampleSteps }, null);
+}
+const exampleSteps = [
+  { key: "a", title: "Reagerer enheden på opladning?", text: "Tilslut en kendt god oplader og et originalt kabel i 15 minutter. Vises ladeindikator eller logo?", yes: "b", no: "c" },
+  { key: "b", title: "Starter enheden efter tvunget genstart?", text: "Udfør tvunget genstart efter producentens anvisning (fx iPhone: lydstyrke op, ned, hold sideknap).", yes: "r1", no: "d" },
+  { key: "c", title: "Er ladestikket rent og ubeskadiget?", text: "Undersøg ladestikket med lup. Fjern snavs/fnug forsigtigt med antistatisk værktøj.", yes: "e", no: "r2" },
+  { key: "d", title: "Har enheden været udsat for væske eller fald?", text: "Tjek væskeindikatorer og spørg kunden. Se efter tegn på korrosion eller buler i rammen.", yes: "r3", no: "r4" },
+  { key: "e", title: "Måler opladestrømmen normalt med USB-tester?", text: "Forventet 0,5–2 A under opladning. Under 0,1 A tyder på batteri- eller bundkortfejl.", yes: "r4", no: "r5" },
+  { key: "r1", title: "Resultat: Softwarefejl løst ved genstart", text: "Opdater software, test funktioner, og luk sagen som 'Ingen fejl fundet' eller 'Repareret'.", result: true },
+  { key: "r2", title: "Resultat: Ladestik defekt", text: "Udskift ladestik/flexkabel. Opret prisoverslag.", result: true },
+  { key: "r3", title: "Resultat: Væske-/faldskade – diagnose på bundkort", text: "Opret prisoverslag til undersøgelse. Garanti bortfalder typisk ved væskeskade.", result: true },
+  { key: "r4", title: "Resultat: Batteri mistænkt", text: "Mål batteriets spænding. Udskift batteri ved under 3,0 V eller høj slitage.", result: true },
+  { key: "r5", title: "Resultat: Bundkort/strømstyring", text: "Send til mikrolodning eller ombyt enheden. Opret prisoverslag.", result: true },
+];
+type StepIn = { key: string; title: string; text?: string; yes?: string; no?: string; next?: string; result?: boolean };
+/** Gemmer et flow med trin; referencer mellem trin angives med klientens nøgler. */
+async function saveFlow(id: number | null, f: { name: string; description?: string | null; vendor?: string | null; active?: boolean; start_key?: string; steps: StepIn[] }, userId: number | null) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const flowId = id
+      ? (await client.query("UPDATE troubleshooting_flows SET name=$1,description=$2,vendor=$3,active=$4,updated_at=now() WHERE id=$5 RETURNING id", [f.name, f.description || null, f.vendor || null, f.active !== false, id])).rows[0]?.id
+      : (await client.query("INSERT INTO troubleshooting_flows(name,description,vendor,active,created_by) VALUES($1,$2,$3,$4,$5) RETURNING id", [f.name, f.description || null, f.vendor || null, f.active !== false, userId])).rows[0].id;
+    if (!flowId) throw new Error("Flowet findes ikke");
+    await client.query("DELETE FROM troubleshooting_steps WHERE flow_id=$1", [flowId]);
+    const ids = new Map<string, number>();
+    for (const [n, st] of f.steps.entries()) {
+      const r = await client.query("INSERT INTO troubleshooting_steps(flow_id,title,text,is_result,sort) VALUES($1,$2,$3,$4,$5) RETURNING id", [flowId, st.title, st.text || null, !!st.result, n]);
+      ids.set(st.key, r.rows[0].id);
+    }
+    for (const st of f.steps) {
+      const ref = (k?: string) => (k && ids.has(k) ? ids.get(k)! : null);
+      await client.query("UPDATE troubleshooting_steps SET yes_step_id=$1,no_step_id=$2,next_step_id=$3 WHERE id=$4", [
+        st.result ? null : ref(st.yes), st.result ? null : ref(st.no), st.result ? null : ref(st.next), ids.get(st.key),
+      ]);
+    }
+    await client.query("UPDATE troubleshooting_flows SET start_step_id=$1 WHERE id=$2", [ids.get(f.start_key || f.steps[0]?.key) || null, flowId]);
+    await client.query("COMMIT");
+    return flowId as number;
+  } catch (e) {
+    await client.query("ROLLBACK");
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+function validateFlow(b: any): string | null {
+  if (!String(b.name || "").trim()) return "Flowet skal have et navn";
+  if (!Array.isArray(b.steps) || !b.steps.length) return "Flowet skal have mindst ét trin";
+  if (b.steps.length > 200) return "Højst 200 trin pr. flow";
+  const keys = new Set<string>();
+  for (const st of b.steps) {
+    if (!st.key || keys.has(String(st.key))) return "Hvert trin skal have en unik nøgle";
+    keys.add(String(st.key));
+    if (!String(st.title || "").trim()) return "Alle trin skal have en titel";
+  }
+  for (const st of b.steps) {
+    for (const k of ["yes", "no", "next"]) if (st[k] && !keys.has(String(st[k]))) return `Trinnet "${st.title}" henviser til et trin, der ikke findes`;
+    if (!st.result && !st.yes && !st.no && !st.next) return `Trinnet "${st.title}" fører ingen steder hen – angiv Ja/Nej/Næste eller markér det som resultat`;
+  }
+  if (!b.steps.some((st: any) => st.result)) return "Flowet skal have mindst ét resultat";
+  return null;
 }
 
 type PdfHelpers = {
@@ -160,6 +248,7 @@ export function registerExtensionRoutes(app: Express, helpers: PdfHelpers) {
     res.json(await refreshCompany());
   });
   registerLogisticsRoutes(app, helpers);
+  registerTroubleshootingRoutes(app);
 
   // Dubletadvarsel ved oprettelse: åbne sager og sager lukket inden for 90 dage med samme serienr./IMEI
   app.get("/api/activities-serial-check", requireAuth, async (req, res) => {
@@ -300,6 +389,82 @@ function registerLogisticsRoutes(app: Express, helpers: PdfHelpers) {
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `inline; filename=afhentning-${date}.pdf`);
     res.end(buffer);
+  });
+}
+
+function registerTroubleshootingRoutes(app: Express) {
+  const loadFlow = async (id: number) => {
+    const f = (await query("SELECT * FROM troubleshooting_flows WHERE id=$1", [id])).rows[0];
+    if (!f) return null;
+    f.steps = (await query("SELECT * FROM troubleshooting_steps WHERE flow_id=$1 ORDER BY sort,id", [id])).rows;
+    return f;
+  };
+  app.get("/api/troubleshooting/flows", requireAuth, async (req, res) => {
+    const all = req.query.all === "1";
+    res.json((await query(
+      "SELECT f.*,(SELECT count(*)::int FROM troubleshooting_steps s WHERE s.flow_id=f.id) step_count,(SELECT count(*)::int FROM troubleshooting_runs r WHERE r.flow_id=f.id) run_count FROM troubleshooting_flows f WHERE $1 OR f.active ORDER BY f.name",
+      [all])).rows);
+  });
+  app.get("/api/troubleshooting/flows/:id", requireAuth, async (req, res) => {
+    const f = validId(req.params.id) ? await loadFlow(validId(req.params.id)!) : null;
+    if (!f) return res.status(404).json({ error: "Flowet findes ikke" });
+    res.json(f);
+  });
+  app.post("/api/troubleshooting/flows", requireAuth, requirePermission("settings.manage"), async (req, res) => {
+    const err = validateFlow(req.body);
+    if (err) return res.status(400).json({ error: err });
+    res.status(201).json(await loadFlow(await saveFlow(null, req.body, req.user!.id)));
+  });
+  app.put("/api/troubleshooting/flows/:id", requireAuth, requirePermission("settings.manage"), async (req, res) => {
+    const id = validId(req.params.id);
+    if (!id) return res.status(404).json({ error: "Flowet findes ikke" });
+    const err = validateFlow(req.body);
+    if (err) return res.status(400).json({ error: err });
+    try {
+      res.json(await loadFlow(await saveFlow(id, req.body, req.user!.id)));
+    } catch (e: any) {
+      res.status(404).json({ error: e.message });
+    }
+  });
+  // Gem et gennemført forløb på en sag
+  app.post("/api/troubleshooting/runs", requireAuth, async (req, res) => {
+    const flow = validId(req.body.flow_id) ? await loadFlow(validId(req.body.flow_id)!) : null;
+    if (!flow) return res.status(404).json({ error: "Flowet findes ikke" });
+    const activityId = validId(req.body.activity_id);
+    if (!activityId || !(await query("SELECT 1 FROM activities WHERE id=$1", [activityId])).rowCount)
+      return res.status(404).json({ error: "Sagen findes ikke" });
+    // Kontrollér forløbet mod flowets trin, så historikken ikke kan opdigtes
+    const steps = new Map<number, any>(flow.steps.map((x: any) => [x.id, x]));
+    const path = Array.isArray(req.body.path) ? req.body.path.slice(0, 100) : [];
+    let cur = steps.get(flow.start_step_id);
+    const clean: any[] = [];
+    for (const p of path) {
+      if (!cur || cur.id !== Number(p.step_id)) return res.status(400).json({ error: "Forløbet passer ikke til flowet" });
+      const answer = ["Ja", "Nej", "Næste"].includes(p.answer) ? p.answer : null;
+      const nextId = answer === "Ja" ? cur.yes_step_id : answer === "Nej" ? cur.no_step_id : cur.next_step_id;
+      if (!answer || !nextId) return res.status(400).json({ error: "Forløbet passer ikke til flowet" });
+      clean.push({ step_id: cur.id, title: cur.title, answer });
+      cur = steps.get(nextId);
+    }
+    if (!cur || !cur.is_result) return res.status(400).json({ error: "Forløbet er ikke afsluttet med et resultat" });
+    const note = String(req.body.note || "").trim().slice(0, 1000) || null;
+    const r = await query(
+      "INSERT INTO troubleshooting_runs(flow_id,activity_id,user_id,path,result_title,result_text) VALUES($1,$2,$3,$4,$5,$6) RETURNING *",
+      [flow.id, activityId, req.user!.id, JSON.stringify(clean), cur.title, [cur.text, note].filter(Boolean).join("\n\nNote: ")],
+    );
+    const body = clean.map((x, n) => `${n + 1}. ${x.title} → ${x.answer}`).join("\n") + `\n\n${cur.title}${cur.text ? "\n" + cur.text : ""}${note ? "\n\nNote: " + note : ""}`;
+    await query(
+      "INSERT INTO activity_events(activity_id,type,title,body,metadata,created_by) VALUES($1,'troubleshooting',$2,$3,$4,$5)",
+      [activityId, `Fejlsøgning · ${flow.name}: ${cur.title.replace(/^Resultat:\s*/i, "")}`, body, JSON.stringify({ run_id: r.rows[0].id, flow_id: flow.id }), req.user!.id],
+    );
+    await query("UPDATE activities SET updated_at=now() WHERE id=$1", [activityId]);
+    res.status(201).json(r.rows[0]);
+  });
+  app.get("/api/activities/:id/troubleshooting-runs", requireAuth, async (req, res) => {
+    const id = validId(req.params.id);
+    res.json(id ? (await query(
+      "SELECT r.*,f.name flow_name,u.name user_name FROM troubleshooting_runs r JOIN troubleshooting_flows f ON f.id=r.flow_id LEFT JOIN users u ON u.id=r.user_id WHERE r.activity_id=$1 ORDER BY r.id DESC",
+      [id])).rows : []);
   });
 }
 

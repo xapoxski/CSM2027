@@ -97,3 +97,27 @@
 .duplicate-warning.open{background:#fef2f2;border-color:#fca5a5;color:#7f1d1d}
 .duplicate-warning a{color:inherit;font-weight:600;font-size:13px}
 .duplicate-warning small{color:inherit;opacity:.85}
+/* Fejlsøgning */
+.troubleshooting .ts-start{padding:0 25px 14px}.troubleshooting .ts-start select{min-width:320px}
+.ts-step{margin:0 25px 18px;border:1px solid var(--line);border-radius:14px;padding:18px 20px;background:#f8fafc}
+.ts-step.result{background:#f0fdf4;border-color:#86efac}
+.ts-step h3{margin:6px 0 6px;font-size:19px}.ts-step p{margin:0 0 12px;color:#334155;white-space:pre-wrap}
+.ts-step textarea{width:100%;margin-bottom:10px}
+.ts-actions{display:flex;gap:8px;flex-wrap:wrap}
+.ts-path{margin:0 0 12px;padding-left:20px;color:#64748b;font-size:13px}
+.ts-runs{padding:0 25px 20px}.ts-runs h3{font-size:14px;margin:6px 0 8px}
+.ts-runs details{border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-bottom:6px;background:#fff}
+.ts-runs summary{cursor:pointer}.ts-runs small{color:var(--muted);margin-left:6px}
+.ts-runs ol{font-size:13px;color:#475569}.ts-result-text{white-space:pre-wrap;font-size:13px}
+.flow-editor{max-width:980px}
+.flow-steps{padding:0 25px 10px;display:flex;flex-direction:column;gap:10px;max-height:52vh;overflow:auto}
+.flow-step{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:#fff;display:flex;flex-direction:column;gap:8px}
+.flow-step.result{background:#f0fdf4;border-color:#bbf7d0}
+.flow-step-head{display:flex;gap:10px;align-items:center}.flow-step-head b{width:22px;text-align:center;color:var(--muted)}
+.flow-step-head input[type=text],.flow-step-head input:not([type]){flex:1}
+.flow-result-toggle{display:flex;gap:6px;align-items:center;font-size:13px;white-space:nowrap}
+.flow-targets{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.flow-targets label{display:flex;flex-direction:column;gap:3px;font-size:12px;color:var(--muted)}
+.flow-step input:not([type=checkbox]),.flow-step select,.flow-step textarea,.ts-start select,.ts-step textarea,.logistics-search input{border:1px solid #d5dde6;background:#fff;border-radius:8px;color:#34445a;outline:0;min-height:36px;padding:8px 10px;font:inherit;font-size:13px}
+.flow-step textarea,.ts-step textarea{width:100%;resize:vertical}
+.flow-step-head input{font-weight:600}

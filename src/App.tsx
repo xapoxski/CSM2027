@@ -51,7 +51,7 @@ import {
 import { api, date, money } from "./api";
 import type { Activity, Lookups, User } from "./types";
 import PosPage from "./PosPage";
-import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, companyNameSync } from "./Extensions";
+import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, TroubleshootingPanel, TroubleshootingSettings, companyNameSync } from "./Extensions";
 import { PartnerPortalPage, PublicIntakePage, PublicPhotoUploadPage, PublicQuoteResponsePage } from "./ExternalPortals";
 
 type Page =
@@ -2794,6 +2794,7 @@ const tabs = [
   "Kunde",
   "Produkt",
   "Opgave",
+  "Fejlsøgning",
   "Reparation",
   "Levering",
   "Faktura",
@@ -3004,6 +3005,7 @@ function ActivityDetail({
           )}{" "}
           {tab === "Beskeder" && <MessagesEmail a={a} reload={load} />}{" "}
           {tab === "Links" && <ActivityLinks a={a} />}{" "}
+          {tab === "Fejlsøgning" && <TroubleshootingPanel activityId={a.id} onSaved={load} />}{" "}
           {tab === "Historik" && <HistoryPanel a={a} reload={load} />}
         </div>
         {showStatus && (
@@ -12461,6 +12463,7 @@ function SettingsPage({ user }: { user: User }) {
         )}
       </div>
       {canManageSettings && <CompanySettings />}
+      {canManageSettings && <TroubleshootingSettings />}
       <PrinterSettings />
       {canManageUsers &&
         (error ? (
