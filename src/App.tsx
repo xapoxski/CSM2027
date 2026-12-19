@@ -1166,50 +1166,83 @@ function OperationsOverview({
   );
 }
 
+const activityColumns: [string, string, (a: any) => ReactNode][] = [
+  ["id", "Aktivitet", (a) => (<><b className="activity-no">#{a.id}</b><small>{a.serial_number || "Intet serienr."}</small></>)],
+  ["customer", "Kunde & produkt", (a) => (<><b>{a.customer_name || "Ingen kunde"}</b><small>{[a.vendor, a.product].filter(Boolean).join(" · ")}</small></>)],
+  ["status", "Status", (a) => <Badge tone={statusTone[a.status] || "gray"}>{a.status}</Badge>],
+  ["queue", "Kø", (a) => a.queue],
+  ["assigned", "Ansvarlig", (a) => a.assigned_name || "Ikke tildelt"],
+  ["updated", "Opdateret", (a) => date(a.updated_at)],
+  ["created", "Oprettet", (a) => date(a.created_at)],
+  ["priority", "Prioritet", (a) => a.priority || "—"],
+  ["team", "Team", (a) => a.team || "—"],
+  ["payment", "Afregning", (a) => a.payment_type || "—"],
+  ["source", "Oprettet via", (a) => a.intake_source || "—"],
+  ["eta", "Forventet færdig", (a) => (a.eta_at ? date(a.eta_at) : "—")],
+  ["reference", "Kunde-/partnerref.", (a) => a.partner_reference || a.customer_reference || "—"],
+  ["closed", "Afsluttet", (a) => (a.closed_at ? date(a.closed_at) : "—")],
+];
+const defaultActivityColumns = ["id", "customer", "status", "queue", "assigned", "updated"];
 function ActivityTable({
   items,
   onOpen,
+  columns = defaultActivityColumns,
 }: {
   items: Activity[];
   onOpen: (id: number) => void;
+  columns?: string[];
 }) {
+  const cols = activityColumns.filter(([k]) => columns.includes(k));
   return (
     <div className="table-wrap">
       <table>
         <thead>
           <tr>
-            <th>Aktivitet</th>
-            <th>Kunde & produkt</th>
-            <th>Status</th>
-            <th>Kø</th>
-            <th>Ansvarlig</th>
-            <th>Opdateret</th>
+            {cols.map(([k, label]) => (
+              <th key={k}>{label}</th>
+            ))}
           </tr>
         </thead>
         <tbody>
           {items.map((a) => (
             <tr key={a.id} onClick={() => onOpen(a.id)}>
-              <td>
-                <b className="activity-no">#{a.id}</b>
-                <small>{a.serial_number || "Intet serienr."}</small>
-              </td>
-              <td>
-                <b>{a.customer_name || "Ingen kunde"}</b>
-                <small>
-                  {[a.vendor, a.product].filter(Boolean).join(" · ")}
-                </small>
-              </td>
-              <td>
-                <Badge tone={statusTone[a.status] || "gray"}>{a.status}</Badge>
-              </td>
-              <td>{a.queue}</td>
-              <td>{a.assigned_name || "Ikke tildelt"}</td>
-              <td>{date(a.updated_at)}</td>
+              {cols.map(([k, , render]) => (
+                <td key={k}>{render(a)}</td>
+              ))}
             </tr>
           ))}
         </tbody>
       </table>
     </div>
+  );
+}
+function ColumnPicker({ columns, setColumns }: { columns: string[]; setColumns: (c: string[]) => void }) {
+  return (
+    <details className="column-picker">
+      <summary>Kolonner ({columns.length})</summary>
+      <div>
+        {activityColumns.map(([k, label]) => (
+          <label key={k}>
+            <input
+              type="checkbox"
+              checked={columns.includes(k)}
+              disabled={k === "id"}
+              onChange={(e) =>
+                setColumns(
+                  e.target.checked
+                    ? activityColumns.map(([x]) => x).filter((x) => x === k || columns.includes(x))
+                    : columns.filter((x) => x !== k),
+                )
+              }
+            />
+            {label}
+          </label>
+        ))}
+        <button type="button" className="text-button" onClick={() => setColumns(defaultActivityColumns)}>
+          Standardkolonner
+        </button>
+      </div>
+    </details>
   );
 }
 
@@ -1242,7 +1275,21 @@ function Activities({
     [search, setSearch] = useState(globalSearch),
     [filters, setFilters] = useState<any>(empty),
     [advanced, setAdvanced] = useState(false),
+    [columns, setColumnsState] = useState<string[]>(() => {
+      try {
+        const c = JSON.parse(localStorage.getItem("csm.activity.columns") || "null");
+        return Array.isArray(c) && c.length ? c : defaultActivityColumns;
+      } catch {
+        return defaultActivityColumns;
+      }
+    }),
     [lookups, setLookups] = useState<Lookups>();
+  const setColumns = (c: string[]) => {
+    setColumnsState(c);
+    try {
+      localStorage.setItem("csm.activity.columns", JSON.stringify(c));
+    } catch {}
+  };
   const set = (k: string, v: any) => setFilters((f: any) => ({ ...f, [k]: v }));
   useEffect(() => {
     api("/lookups").then(setLookups);
@@ -1278,8 +1325,9 @@ function Activities({
       </div>
       <section className="card activity-card">
         <SavedSearches
-          current={{ search, filters }}
+          current={{ search, filters, columns }}
           apply={(p) => {
+            if (Array.isArray(p.columns) && p.columns.length) setColumns(p.columns);
             setSearch(p.search || "");
             setFilters({ ...empty, ...(p.filters || {}) });
             if (p.filters && Object.entries(p.filters).some(([k, v]) => !["closed_state", "sort", "direction", "date_field"].includes(k) && v)) setAdvanced(true);
@@ -1484,6 +1532,7 @@ function Activities({
             <X />
             Nulstil alle filtre
           </Button>
+          <ColumnPicker columns={columns} setColumns={setColumns} />
           <span>
             {total > items.length
               ? `Viser ${items.length} af ${total}`
@@ -1491,7 +1540,7 @@ function Activities({
           </span>
         </div>
         {items.length ? (
-          <ActivityTable items={items} onOpen={openActivity} />
+          <ActivityTable items={items} onOpen={openActivity} columns={columns} />
         ) : (
           <Empty
             title="Ingen aktiviteter fundet"

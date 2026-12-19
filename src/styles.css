@@ -147,3 +147,7 @@ tr.vankit-low td:nth-child(2){color:#b45309;font-weight:700}
 .saved-searches{display:flex;gap:8px;align-items:center;padding:12px 22px 0;flex-wrap:wrap}
 .saved-searches select{border:1px solid #d5dde6;border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;min-width:260px;background:#fff}
 .saved-searches-error{color:#b91c1c}
+.column-picker{position:relative;margin-left:auto;margin-right:12px;font-size:13px}
+.column-picker summary{cursor:pointer;list-style:none;border:1px solid var(--line);border-radius:8px;padding:6px 12px;background:#fff;font-weight:600;color:#334155}
+.column-picker[open]>div{position:absolute;right:0;top:36px;z-index:30;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:var(--shadow);padding:10px 14px;display:flex;flex-direction:column;gap:6px;min-width:220px}
+.column-picker label{display:flex;gap:8px;align-items:center;white-space:nowrap}
