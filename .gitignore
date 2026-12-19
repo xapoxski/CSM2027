@@ -1,0 +1,14 @@
+node_modules/
+dist/
+server-dist/
+.env
+.env.*
+!.env.example
+data/
+output/
+tmp/
+*.log
+*.sql
+!server/schema.sql
+*.dump
+*.bak

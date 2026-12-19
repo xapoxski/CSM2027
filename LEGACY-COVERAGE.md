@@ -1,0 +1,232 @@
+# Funktionsaudit: klassisk CSM mod React-versionen
+
+Audit udført 26. august 2026 ud fra alle produktionsrelevante `.aspx`-sider og deres code-behind i `WebSiteKopi/CSM`, API/datamodel i den nye løsning samt en skrivebeskyttet browsergennemgang af alle nye menuer og aktivitetsfaner.
+
+Status: **Indført** = den centrale funktion virker. **Delvist** = en enklere udgave findes. **Mangler** = ikke implementeret eller kun en visuel pladsholder. **Udfaset** = skal efter aftale ikke videreføres.
+
+## Konklusion
+
+React-versionen har en moderne, sammenhængende kerne, men har endnu ikke 100 % funktionsparitet. Avanceret søgning, AON/Partner/Andet, sagsfelterne, reservedelslogistik, tilbudsworkflow og intern fakturering er nu indført. De største resterende huller er de fortsat relevante Kunde-/KF-særflows, egentlig forsendelsesstyring, PDF-/labelrapporter, leverandørspecifik økonomibogføring, finmaskede rettigheder og migration af produktionsdata.
+
+## Menuer og hovedsider
+
+| Original | Status | Resultat |
+|---|---|---|
+| `Default.aspx` / CSM-menu | **Indført** | Moderne navigation og dashboard med nøgletal, seneste sager og køfordeling. |
+| `Activities2.aspx` | **Indført (kerne)** | Fritekstsøgning og kombinerbare filtre for åben/lukket, status, kø, team, leverandør, afregning, partner, kilde, prioritet, ansvarlig, datoart/periode, gamle sager og sortering. Kolonnevalg og gemte søgeskabeloner mangler fortsat. |
+| `Quick.aspx` | **Indført** | Skriv et eksakt aktivitetsnummer eller `#nummer` i topfeltet og tryk Enter for at åbne sagen direkte. |
+| `ActivityList.aspx` / `PrintList.aspx` | **Mangler** | Ingen rigtig kø-/arbejdsliste eller udskrift. Dashboard-knappen “Udskriv kø” har ingen handling. |
+| `History.aspx` | **Indført og udvidet** | Serie/IMEI-, kunde- og referencesøgning, antal besøg og links til tidligere sager. |
+| `PartsHistory.aspx` | **Indført (kerne)** | Samlet søgbar bestillings-, udleverings-, retur-, DOA- og WPIB-historik med ordre-/returreferencer og direkte sagslinks. |
+| `FlowChart.aspx` / `FlowCharts.aspx` | **Mangler** | “Spørge Jørgen”-beslutningsflowet er ikke overført. |
+| `Adler/Default.aspx` | **Udfaset** | Eksternt Adler-opslag fjernet efter aftale. |
+| FSC/WCM-opslag | **Udfaset** | Eksternt FSC-opslag fjernet efter aftale; lokal reservedelsregistrering beholdes. |
+
+## Oprettelse af aktivitet
+
+| Original | Status | Resultat |
+|---|---|---|
+| `NewActivity2.aspx` | **Indført (kerne)** | Firetrinsflow med kunde/kilde, produkt/opgave, reparation/workflow samt levering/faktura og alle nye domænefelter. |
+| `NewActivityOther.aspx` | **Indført (kerne)** | “Andet” har standardflow med komplette kunde-, produkt-, opgave-, reparations-, leverings- og fakturafelter. |
+| `NewActivityByAON2.aspx` | **Indført (kerne)** | AON har skadenr., police, skadebehandler og kontaktdata samt automatiske standarder for team, kø, status og afregning. Eksterne Adler/FSC-opslag er bevidst udfaset. |
+| `NewActivityByCustomer.aspx` | **Mangler som særflow** | Alder, nypris, maksimal erstatning/kontantafregning og 6000/5823-valg mangler. |
+| `NewActivityByKF.aspx` | **Mangler som særflow** | KF-specifikke felter og regler mangler. |
+| `NewActivityByPartner.aspx` | **Indført (kerne)** | Partner, partnerreference, modtagelsesdato, kunde-/kontaktdata, fax og alternativ leveringsadresse samt partnerstandarder for team og kø. |
+| Dublet/åben sag på serienr. | **Delvist** | Historikken viser tidligere sager, men oprettelsen advarer/genåbner ikke automatisk. |
+| Rapport/følgeseddel/labels efter oprettelse | **Mangler** | Kan ikke genereres. |
+
+De efterspurgte oprettelsesfelter er nu indført, herunder partner-indleveringsdato, adresse 2/fax, konfiguration, installationsdato, skader/tilbehør, fejlkode, servicetype, selvhenter/fragt og startstatus. Produkt- og reparationsskabeloner, dubletadvarsel, rapporter/labels og automatisk Apple FMI-opslag mangler fortsat; FMI-status kan registreres manuelt.
+
+## Aktivitetens faner
+
+| Klassisk område | Status | Resultat |
+|---|---|---|
+| Oversigt / `Summary.aspx` | **Indført** | Kunde, produkt, workflow og antal relaterede elementer vises. |
+| Kunde / kundesøgning | **Indført (felter)** | Egen redigerbar fane med kunde, sagssnapshot, adresse 2, fax, SP-kontakt, aftale, “træffes bedst”, ETA og kundenote. |
+| Produkt | **Indført (felter)** | Egen redigerbar fane med identifikation, konfiguration, skader, tilbehør, installation, prisfelter og manuel FMI-status. |
+| Opgave | **Indført (felter)** | Egen redigerbar fane med opgave, leverandør-/partner-/AON-data, VIP, fejlkode, servicetype, garanti og goodwill. |
+| Reparation | **Indført (felter)** | Egen redigerbar fane med reparationstekst, tidsforbrug, beregnet pris, tilbudspris og afvisningsgebyr. Skabeloner og særskilt momsberegning mangler. |
+| Levering | **Indført (felter)** | Egen redigerbar fane med selvafhentning, transportør, tracking/reference, leveringsmodtager/adresse og note. Pakke-/forsendelsesobjekter mangler. |
+| Faktura | **Indført (felter)** | Egen redigerbar fane med fakturamodtager/adresse, debitor, kontrol/faktureret, flatrate/bonus, leverandørreference og note. Eksterne faktura-/kreditnotalinks mangler. |
+| Links | **Mangler** | Konfigurerede aktivitetslinks er ikke videreført. |
+
+## Status og workflow
+
+**Indført:** kontrollerede statusovergange, understatus, kø, prioritet, ETA/kommentar, intern note, obligatorisk lukkekode, lukningskontrol, administratorstyret genåbning, hændelsestidslinje og valgfri kundemail.
+
+**Mangler/delvist:** mere detaljerede, konfigurerbare statusregler; ETA-start/slut som to separate felter; valg/varsling af tekniker; beskedskabeloner og finmaskede rettighedsstyrede statusvalg. SMTP-afsendelse er indført; SMS er ikke aktiv. ScalePoint-statusintegration er bevidst udfaset.
+
+Auditsporet registrerer nu oprettelse, redigering, statusskift/lukning, reservedelsbestilling og -handlinger, tilbudshandlinger, beskeder, dokumentupload og fakturering/kreditering. Sletning af dokumenter, kundeændringer og brugeradministration er endnu ikke fuldt dækket.
+
+## Dokumenter
+
+**Indført:** multifil-upload, download, filnavn/størrelse/dato, sletning og lagring på Docker-volume med PostgreSQL-metadata.
+
+**Mangler:** omdøbning; valg af bilag til tilbud/e-mail; historiske dokumentstier; objektrettigheder; antivirus-/filtypekontrol ud over størrelsesgrænse.
+
+## Reservedele og lager
+
+**Indført:** separat katalog; opret/rediger/deaktivér; producent, type, lager, placering, kost-/salgspris og genbestillingsniveau; lagerbevægelser; katalogkoblede aktivitetsordrer med egne ordrenumre; bestil, annullér, genbestil, udlever, returnér, DOA og WPIB; automatisk lagerregulering; parent-/erstatningsordre; leverandør- og returreferencer; global reservedelshistorik; automatisk delbestilling fra accepteret tilbud.
+
+**Mangler/delvist:**
+
+- original reservedelssøgning med leverandør, varetype, rabat og lagerstatus;
+- varegruppe, statusnoter, leverandørrabat og prisberegning;
+- VanKit/teknikerbil-lager og lager pr. bruger;
+- særskilt overrule/rettighedsflow og integration til ekstern reservedelsleverandør.
+
+## Tilbud
+
+**Indført:** tilbud med titel, tekst, modtager, gyldighed, moms, flere arbejds-/reservedelslinjer, redigering af kladde, print, SMTP-afsendelse, accept, afvisning/begrundelse, annullering, kundesvarstidspunkt og automatisk reservedelsbestilling efter accept.
+
+**Mangler/delvist:** særskilte gebyrtyper og afvisningsgebyr; skabeloner; bilag; dedikeret PDF-layout (browserprint findes); sikker kundesvarportal og onlinebetaling.
+
+## Beskeder
+
+**Indført:** kundemail med modtager, emne, tekst, historik og SMTP-afsendelse. SMTP-vært, port, kryptering, login, krypteret adgangskode, afsender og svaradresse konfigureres af administrator og kan forbindelsestestes.
+
+**Mangler:** fra-adresse pr. partner; flere modtagere; vedhæftninger/tilbud; gensendelse; skabeloner og sprogvalg. Hvis SMTP ikke er aktiv eller midlertidigt fejler, gemmes mailen som “Klar til afsendelse”. SMS er bevidst ikke en aktiv kundekanal, men UI og arkitektur har plads til en fremtidig gateway.
+
+## Fakturering
+
+**Indført:** internt fakturagrundlag med Bill-to-snapshot, betalingsbetingelser, forfaldsdato, sporbare linjer fra arbejde/udleverede dele eller accepteret tilbud, moms/total, kontrolleret statusflow, økonomiconnector-reference, printvisning og kreditnota med negative linjer.
+
+**Mangler/anderledes:** Ship-to og virksomhedsoplysninger på en dedikeret fakturaskabelon; faktisk eksport/bogføring via den valgte økonomiconnector; økonomisystemets endelige fakturanummer; PDF-fil; debitoropslag. Connector-konfigurationen er leverandørneutral og understøtter Navision, Billy, Dinero og andre API-systemer.
+
+## Rapporter, print og labels
+
+Rapportmenuens seks “Åbn rapport”-knapper kalder kun `window.print()` på den aktuelle oversigt og er derfor **pladsholdere**.
+
+Der mangler: ServicePartner-rapport; kunderapport med/uden pris; bekræftelsesrapport/følgeseddel; aktivitets-/køarbejdsliste; printbar serie- og reservedelshistorik; fakturagrundlag; flow/kapacitet; stregkoder; tilbehørslabels; tilbuds-PDF; faktura-/kreditnotakopi.
+
+## Kunder og brugere – indført/forbedret
+
+- selvstændig kundeoversigt med opret, redigér, deaktivér/genaktivér;
+- kundenummer, CVR, noter, kontaktdata og aktivitetstællere;
+- kundefilter i servicehistorikken;
+- brugeradministration med opret/deaktivér;
+- brugernavn/e-mail-login, password-hashes og sessionscookies;
+- administrator-/medarbejderrolle.
+
+## Rettigheder, konfiguration og produktionsdata
+
+Før produktionsparitet mangler:
+
+- originalens objekt-, kolonne-, team-, kø-, partner- og brugerrettigheder;
+- rollebegrænsning på kunde-, aktivitet-, dokument-, lager- og fakturahandlinger;
+- brugerstandarder for filtre, kolonner, søgeskabelon, lager og kø;
+- administration af køer, statusser, underkoder, leverandører, produkter, afregningstyper, partnere, transportører, lande, servicetyper og skabeloner;
+- mapping/import af den oprindelige database og historiske dokumenter;
+- backup/restore for PostgreSQL og upload-volume;
+- produktionsoplysninger til SMTP og det valgte økonomisystem;
+- fuld end-to-end-test af alle skrivende workflows.
+
+Den nye database indeholder eksempeldata; den gamle produktionshistorik er ikke migreret.
+
+## Integrationer fundet i originalen
+
+Følgende integrationer eller integrationsafhængige funktioner blev fundet i code-behind:
+
+- økonomisystem: konfigurationen er nu leverandørneutral med Navision, Billy, Dinero og “Anden”; faktisk leverandørspecifik eksport, debitorsøgning, kreditnotaer og bogføring mangler;
+- ScalePoint-afhængige statusvalg, tilbudsregler og workflowopdateringer — **udfaset efter aftale**;
+- Blueline/Fujitsu-regler — **udfaset efter aftale**;
+- automatisk forsikringsmail — **udfaset efter aftale**;
+- Apple-produktinformation og FMI/Lost Mode-kontrol;
+- partnerbestemt mailafsender;
+- SMS-gateway — **ikke aktiv; reserveret som fremtidig mulighed**;
+- scannings-/dokumentmapper på filserver;
+- pakkeoplysninger, carrier-reference og links til logistik/tracking;
+- printer-/labelintegration med brugerens valgte labelprinter;
+- bruger-, kø- og lagerafhængige standarder;
+- dynamiske aktivitetslinks;
+- FlowChart/“Spørge Jørgen”-historik, som specialflows lagde ind i statusnoten.
+
+FSC, Adler, Blueline/Fujitsu-regler, ScalePoint-statusintegration og automatisk forsikringsmail forbliver bevidst udfaset. Økonomiintegration skal ske gennem den nye leverandørneutrale connectorramme.
+
+## Side-for-side inventar (41 produktionsrelevante ASPX-sider)
+
+| # | Original side | Status i ny løsning | Kontrolleret funktion |
+|---:|---|---|---|
+| 1 | `Activities2.aspx` | **Delvist** | Avanceret liste, filtre, kolonner, sortering og personlige skabeloner. |
+| 2 | `Activity/Activity.aspx` | **Delvist** | 12 faner, fuld sagsredigering, rettigheder, pakker, priser og fakturalinks. |
+| 3 | `Activity/Customer.aspx` | **Delvist** | Navision-debitor, opret/vælg/fjern og faktureringskunde på sag. |
+| 4 | `Activity/CustomerSearch.aspx` | **Delvist** | Navision-søgning på kundenr./navn og valg til aktivitet; ny løsning søger kun lokale kunder. |
+| 5 | `Activity/Documents.aspx` | **Delvist** | Liste, hent, slet og omdøb fra aktive/gamle scanningsmapper. |
+| 6 | `Activity/Email.aspx` | **Delvist** | Rigtig afsendelse, To/From/Bcc, validering og tilbudsbilag. |
+| 7 | `Activity/FscWcmParts.aspx` | **Udfaset/erstattet** | Eksternt FSC-katalog udfaset; lokale katalogordrer, DOA/WPIB og erstatningsbestilling er indført. |
+| 8 | `Activity/Links.aspx` | **Mangler** | Dynamiske links efter aktivitet/rettigheder. |
+| 9 | `Activity/PartOrder.aspx` | **Indført (kerne)** | Ordrenummer, reference, bestilling, annullering, genbestilling og statusspor. |
+| 10 | `Activity/PartReturn.aspx` | **Ingen aktiv funktion** | Originalsiden er kun en tom skal; returlogikken ligger i `PartSupply.aspx`. |
+| 11 | `Activity/Parts2.aspx` | **Indført (kerne)** | Samlet aktivitetsliste med handlinger for bestilling, udlevering, retur og erstatningsforløb. |
+| 12 | `Activity/PartSearch2.aspx` | **Delvist** | Leverandør-/type-/lager-/DOA-søgning, rabat og reservedel/ydelse-valg. |
+| 13 | `Activity/PartSearch2ResultDetail.aspx` | **Delvist** | Vælg antal/pris og bestil, udlever eller føj til tilbud. |
+| 14 | `Activity/PartSupply.aspx` | **Indført (kerne)** | Udlevering med lagertræk, retur, DOA, WPIB og automatisk genbestilling. |
+| 15 | `Activity/Print.aspx` | **Mangler** | Valg mellem tre reelle aktivitetsrapporter. |
+| 16 | `Activity/Quote.aspx` | **Indført (kerne)** | Flere linjer, typer, katalogdele, moms, gem/redigér kladde og ordre ved accept; skabeloner mangler. |
+| 17 | `Activity/QuoteLine.aspx` | **Indført (kerne)** | Kladde-redigering erstatter alle linjer samlet; linjer har type og reservedelskobling. |
+| 18 | `Activity/QuotePDF.aspx` | **Mangler** | PDF med kunde-, pris-, gebyr-, svar- og linjesektioner samt e-mailovergang. |
+| 19 | `Activity/QuoteSummary.aspx` | **Indført (kerne)** | E-mail, print, accept/afvisning, annullering og automatisk delordre; PDF-fil og bilag mangler. |
+| 20 | `Activity/Report.aspx` | **Mangler** | ServicePartner-/kunderapporter, priser, status, dele, fakturaadresse og stregkoder. |
+| 21 | `Activity/Status.aspx` | **Indført (kerne)** | Statuswizard, under-/lukkekode, ETA, lukningskontrol, e-mail og admin-genåbning. ScalePoint-regler er udfaset. |
+| 22 | `Activity/Summary.aspx` | **Delvist** | Samlet sagsoversigt, workflowstatus, links og typehistorik. |
+| 23 | `Activity/Upload.aspx` | **Indført/delvist** | Multifil-upload er indført; filservernavngivning og gamle scanningsmapper mangler. |
+| 24 | `Activity/VanKit2.aspx` | **Mangler** | Teknikerens varebilslager efter bruger/lager/leverandør. |
+| 25 | `ActivityList.aspx` | **Mangler** | Vælg kø og åbn printvisning. |
+| 26 | `Adler/Default.aspx` | **Udfaset** | Adler-serienummer-/garantiopslag og logning. |
+| 27 | `ConfirmationReport.aspx` | **Mangler** | Kunde-/produkt-/opgave-/leveringsrapport med konfigurerede tekster. |
+| 28 | `Default.aspx` | **Indført** | Hovedindgang/menu; ny løsning har desuden dashboard. |
+| 29 | `FlowChart.aspx` | **Mangler** | Ét trin i beslutningsflow med svar og historik. |
+| 30 | `FlowCharts.aspx` | **Mangler** | Oversigt over “Spørge Jørgen”-flows. |
+| 31 | `History.aspx` | **Indført og udvidet** | Serienummerhistorik; ny løsning har også kunde/IMEI og antal besøg. |
+| 32 | `Invoice.aspx` | **Indført/anderledes** | Leverandørneutralt grundlag med Bill-to, linjer, kontrolflow, print og kreditnota; ekstern bogføring/PDF mangler. |
+| 33 | `NewActivity2.aspx` | **Delvist** | Standard/salg, historik/genåbning, skader, tilbehør og print. Blueline/Fujitsu og FSC er udfaset. |
+| 34 | `NewActivityByAON2.aspx` | **Indført (kerne)** | Fast AON-kø/status/afregning, skadenr. og skadebehandler. Automatisk forsikringsmail er udfaset. |
+| 35 | `NewActivityByCustomer.aspx` | **Mangler særflow** | Aldersafskrivning, nypris, max-erstatning og Tryg 6000/5823. |
+| 36 | `NewActivityByKF.aspx` | **Mangler særflow** | KF-aldersintervaller/-afskrivning og fast kø/status. Automatisk forsikringsmail er udfaset. |
+| 37 | `NewActivityByPartner.aspx` | **Delvist** | Partnerbruger/-adresse, leverandørprodukt, levering, afregning, mail og følgeseddel. |
+| 38 | `NewActivityOther.aspx` | **Delvist** | Alternativ standardoprettelse med samme avancerede regler som `NewActivity2`. |
+| 39 | `PartsHistory.aspx` | **Indført (kerne)** | Global søgbar historik for bestilling, udlevering, retur, DOA og WPIB med sagslinks. |
+| 40 | `PrintList.aspx` | **Mangler** | Køarbejdsliste med kunde, produkt, åbningstid, ETA, opgave og bestilte dele. |
+| 41 | `Quick.aspx` | **Indført** | Direkte åbning via eksakt aktivitetsnummer eller `#nummer` i topfeltet. |
+
+De tre ekskluderede sider er `Test.aspx`, `test2.aspx` og `TestPage.aspx`; de er udviklings-/testsider uden et produktionskrav.
+
+## Funktionelle observationer i den nye løsning
+
+- Dashboardteksten “Nye i dag” tæller alle aktiviteter med status `Ny`, ikke kun dagens oprettelser.
+- Dashboardoverskriften har ugedagen `TIRSDAG` hardkodet.
+- “Høj prioritet” tæller `Høj`, men ikke `Kritisk`.
+- Dashboardets “Se alle”, tre af fire hurtighandlinger, profilknappen og notifikationsklokken har ingen handling.
+- Aktivitetens “Print” udskriver kun den aktuelle drawer/skærm og er ikke en aktivitetsrapport.
+- Historiens fire nøgletal følger kundefilteret, men ikke den indtastede søgetekst.
+- Fakturakandidater omfatter alle aktiviteter uden fakturagrundlag, også åbne/ikke-godkendte sager.
+- Fakturastatus følger faste overgange, men handlingerne er endnu ikke rollebegrænsede ud over login.
+- Alle autentificerede brugere kan ændre aktiviteter, kunder, dokumenter, dele, lager og fakturastatus; kun brugeradministration er admin-begrænset.
+- Hårdkodede køer, statusser og afregningstyper erstatter originalens konfigurerede stamdata.
+- Der er ingen konfliktkontrol/versionering ved samtidig redigering.
+- Oprettelse kræver kun opgavebeskrivelse på API-niveau; kunde, serienr., produkt og kontakt kan være tomme.
+- Sletning af dokumenter giver endnu ingen hændelse i historikken; reservedelsordrer annulleres nu sporbart i stedet for at blive slettet.
+
+## Testobservationer
+
+- Alle hovedmenuer og alle aktivitetsfaner kunne åbnes uden synlig sidefejl efter workflow-deployet.
+- API, React-build og eksisterende databasetests var grønne ved seneste deploy.
+- Den globale direkte åbning, reservedelshistorik, fakturering og “Ny aktivitet” virker. Enkelte dashboard-genveje og “Udskriv kø” mangler fortsat reel handling.
+- Rapportknapperne er pladsholdere.
+- Der er kun få automatiske tests og ingen dækkende browser-/workflowtests.
+- Status-/lukningsdialog, reservedelsbestilling, tilbudsformular med flere linjer, fakturadialog og reservedelshistorik kunne åbnes uden at skrive testdata.
+- Browserkonsollen viste ingen fejl under den ekstra dialog-/fanegennemgang.
+- `Test.aspx`, `test2.aspx` og `TestPage.aspx` regnes ikke som produktionsfunktioner.
+
+## Anbefalet rækkefølge
+
+1. Gør alle synlige knapper reelle; byg aktivitets-, kø- og bekræftelsesrapporter samt labels.
+2. Udvid aktivitetsmodellen/oprettelsen med manglende kunde-, produkt-, skade-, service-, reparations-, leverings- og fakturafelter.
+3. Kobl aktivitetsdele til lager og implementér ordre, levering, retur, DOA, WPIB og VanKit.
+4. Byg komplet tilbudsworkflow med flere linjer, gebyrer, PDF, bilag, afsendelse, accept/afvisning og delbestilling.
+5. Tilføj mailkø med automatisk genforsøg og eventuel fremtidig SMS-connector.
+6. Implementér avanceret aktivitetsliste, kolonner, gemte filtre, sortering og print.
+7. Implementér de specialflows for AON, kunde, KF og partner, som stadig bruges.
+8. Indfør finmaskede rettigheder og konfigurerbare stamdata.
+9. Afklar Apple FMI, transport/tracking, økonomisystem og “Spørge Jørgen”. FSC og Adler forbliver udfaset.
+10. Migrér produktionsdata/dokumenter, tilføj backup og kør fuld accepttest.

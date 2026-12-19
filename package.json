@@ -1,0 +1,44 @@
+{
+  "name": "servicepartner-modern",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k \"tsx watch server/index.ts\" \"vite --host 0.0.0.0\"",
+    "build": "tsc --noEmit && vite build && tsc -p tsconfig.server.json",
+    "start": "node server-dist/index.js",
+    "test": "node --import tsx --test server/*.test.ts",
+    "test:production": "node scripts/production-smoke.mjs"
+  },
+  "dependencies": {
+    "@vitejs/plugin-react": "latest",
+    "bwip-js": "^4.11.4",
+    "cookie-parser": "latest",
+    "cors": "latest",
+    "express": "latest",
+    "lucide-react": "latest",
+    "multer": "latest",
+    "nodemailer": "^9.0.5",
+    "pdfkit": "^0.20.1",
+    "pg": "latest",
+    "react": "latest",
+    "react-dom": "latest",
+    "stripe": "^18.5.0",
+    "vite": "latest"
+  },
+  "devDependencies": {
+    "@types/cookie-parser": "latest",
+    "@types/express": "latest",
+    "@types/multer": "latest",
+    "@types/node": "latest",
+    "@types/nodemailer": "^8.0.1",
+    "@types/pdfkit": "^0.17.6",
+    "@types/pg": "latest",
+    "@types/react": "latest",
+    "@types/react-dom": "latest",
+    "concurrently": "latest",
+    "pg-mem": "^3.0.14",
+    "tsx": "latest",
+    "typescript": "latest"
+  }
+}

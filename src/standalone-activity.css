@@ -1,0 +1,11 @@
+.standalone-activity .drawer-backdrop {
+  background: #f4f6f8;
+  backdrop-filter: none;
+  justify-content: stretch;
+}
+
+.standalone-activity .drawer {
+  width: 100vw;
+  max-width: none;
+  box-shadow: none;
+}

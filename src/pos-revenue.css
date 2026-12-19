@@ -1,0 +1,87 @@
+.register-picker.register-locked strong{
+  min-width:280px;
+  padding:10px 12px;
+  border:1px solid #d5dde6;
+  border-radius:9px;
+  background:#fff;
+  color:#26384d;
+  font-size:10px;
+}
+
+/* Dankort registreres manuelt i CSM og har ingen forbindelse til computeren. */
+.pos-settings-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.pos-settings-grid:before{
+  content:"Dankort er en separat, manuel betalingsform. CSM registrerer beløbet på bonen, men kommunikerer ikke med Dankort-terminalen.";
+  grid-column:1/-1;
+  padding:12px 14px;
+  border:1px solid #cfe0f4;
+  border-radius:9px;
+  background:#f1f7ff;
+  color:#35516f;
+  font-size:9px;
+  line-height:1.5;
+}
+.pos-settings-grid fieldset:nth-child(2){display:none}
+.pos-settings>.pos-panel-head p{font-size:0}
+.pos-settings>.pos-panel-head p:after{content:"Bonopsætning og økonomisystem konfigureres her. Dankort registreres manuelt uden terminalforbindelse.";font-size:9px}
+
+.pos-statistics{display:grid;gap:16px}
+.pos-statistics-head{display:flex;align-items:center;justify-content:space-between;padding:20px 22px}
+.pos-statistics-head h2{margin:5px 0 4px;font-size:20px}
+.pos-statistics-head p{margin:0;color:#748195;font-size:10px}
+.statistics-filters{display:flex;gap:10px}
+.statistics-filters label{display:flex;flex-direction:column;gap:5px;color:#6a788b;font-size:8px;font-weight:700}
+.statistics-filters select{min-width:155px;padding:9px 10px;border:1px solid #d5dde6;border-radius:8px;background:#fff;color:#2d4058;font-size:9px}
+.revenue-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.revenue-metrics article{display:grid;grid-template-columns:38px 1fr;grid-template-rows:auto auto auto;column-gap:12px;padding:17px;border:1px solid var(--line);border-radius:12px;background:#fff;box-shadow:var(--shadow)}
+.revenue-metrics svg{grid-row:1/4;width:38px;height:38px;padding:9px;border-radius:9px;background:#eaf2fc;color:#2e70bc}
+.revenue-metrics span{font-size:9px;color:#758296}
+.revenue-metrics b{font:800 19px Manrope;color:#1e3046;margin:3px 0}
+.revenue-metrics small{font-size:8px;color:#8793a2}
+.revenue-chart{min-height:290px}
+.revenue-bars{height:225px;display:flex;align-items:flex-end;gap:5px;padding:22px 20px 28px;overflow-x:auto}
+.revenue-bars>div{height:100%;min-width:18px;flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;gap:7px}
+.revenue-bars i{display:block;width:min(100%,22px);min-height:2px;border-radius:5px 5px 2px 2px;background:linear-gradient(180deg,#4389ef,#1768e5);box-shadow:0 3px 8px #1768e525}
+.revenue-bars span{font-size:7px;color:#8792a2;transform:rotate(-45deg);white-space:nowrap}
+.revenue-detail-grid{display:grid;grid-template-columns:1.4fr 1fr;gap:16px}
+.revenue-ranking{padding:8px 20px 15px}
+.revenue-ranking>div{display:flex;align-items:center;gap:11px;padding:11px 0;border-bottom:1px solid #edf0f3}
+.revenue-ranking>div:last-child{border:0}
+.revenue-ranking em{width:24px;height:24px;border-radius:7px;display:grid;place-items:center;background:#eef4fb;color:#3973b8;font-size:8px;font-style:normal;font-weight:800}
+.revenue-ranking span{display:flex;flex-direction:column;flex:1}
+.revenue-ranking b{font-size:10px;color:#2a3c53}
+.revenue-ranking small{font-size:8px;color:#8591a1;margin-top:2px}
+.revenue-ranking strong{font-size:10px;color:#18334f}
+.revenue-payments{padding-top:8px}
+
+.case-payment-modal{overflow:hidden}
+.case-payment-modal>header{display:flex;align-items:center;gap:12px;padding:20px 22px;border-bottom:1px solid var(--line)}
+.case-payment-modal>header>div{flex:1}
+.case-payment-modal>header h2{margin:3px 0;font-size:19px}
+.case-payment-modal>header p{margin:0;color:#748195;font-size:9px}
+.case-payment-modal>header>button{align-self:flex-start;border:0;background:transparent;color:#788597}
+.case-payment-modal>header>button svg{width:17px}
+.case-payment-icon{width:42px;height:42px;border-radius:10px;display:grid;place-items:center;background:#eaf2fc;color:#2d70bd}
+.case-payment-icon svg{width:21px}
+.case-payment-source{display:flex;align-items:center;gap:9px;margin:14px 20px 4px;padding:10px 12px;border-radius:9px;background:#eaf8f2;color:#24765d}
+.case-payment-source>svg{width:17px}
+.case-payment-source span{display:flex;flex-direction:column}
+.case-payment-source b{font-size:9px}
+.case-payment-source small{margin-top:2px;font-size:7px}
+.case-payment-lines{max-height:310px;overflow:auto;padding:8px 20px 14px}
+.case-payment-lines article{display:grid;grid-template-columns:1fr auto auto;gap:12px;align-items:center;padding:11px 0;border-bottom:1px solid #edf0f3}
+.case-payment-lines article>div{display:flex;flex-direction:column}
+.case-payment-lines b{font-size:9px;color:#2b3d53}
+.case-payment-lines small,.case-payment-lines span{font-size:8px;color:#8490a0}
+.case-payment-lines strong{font-size:9px;color:#24384f}
+.case-payment-modal>footer{padding:15px 20px 20px;background:#fafbfc;border-top:1px solid var(--line);display:grid;grid-template-columns:1fr auto;gap:12px;align-items:end}
+.case-payment-modal>footer label{display:flex;flex-direction:column;gap:5px;color:#68778a;font-size:8px}
+.case-payment-modal>footer select{padding:8px;border:1px solid #d5dde6;border-radius:7px;background:#fff;font-size:9px}
+.case-payment-modal>footer>div{display:flex;flex-direction:column;text-align:right}
+.case-payment-modal>footer>div span{font-size:8px;color:#7c8999}
+.case-payment-modal>footer>div b{font:800 18px Manrope;color:#1d3149}
+.case-payment-modal>footer>.pos-button{grid-column:1/-1;height:42px}
+.pos-search:after{content:"Vare eller sag # + Enter";padding:5px 8px;border-radius:6px;background:#eef4fb;color:#3973b8;font-size:7px;font-weight:800;white-space:nowrap}
+
+@media(max-width:1100px){.revenue-metrics{grid-template-columns:1fr 1fr}.revenue-detail-grid{grid-template-columns:1fr}}
+@media(max-width:700px){.pos-statistics-head{align-items:flex-start;gap:15px;flex-direction:column}.statistics-filters{width:100%}.statistics-filters label{flex:1}.statistics-filters select{min-width:0;width:100%}.revenue-metrics{grid-template-columns:1fr}.register-picker.register-locked strong{min-width:0}}

@@ -1,0 +1,40 @@
+.store-status-card{overflow:hidden}
+.store-status-head,.store-status-list article{
+  display:grid;
+  grid-template-columns:minmax(125px,1fr) 42px 82px 82px;
+  align-items:center;
+  gap:8px;
+}
+.store-status-head{
+  padding:9px 16px;
+  border-bottom:1px solid #edf0f3;
+  background:#fafbfc;
+  color:#8994a3;
+  font-size:7px;
+  font-weight:800;
+  letter-spacing:.35px;
+  text-transform:uppercase;
+  text-align:center;
+}
+.store-status-head span:first-child{text-align:left}
+.store-status-list{padding:4px 16px}
+.store-status-list article{padding:9px 0;border-bottom:1px solid #edf0f3}
+.store-status-list article:last-child{border-bottom:0}
+.store-status-list article>div{display:flex;min-width:0;flex-direction:column}
+.store-status-list b{overflow:hidden;color:#2b3d53;font-size:10px;text-overflow:ellipsis;white-space:nowrap}
+.store-status-list small{margin-top:2px;color:#8a95a4;font-size:7.5px}
+.status-count{
+  width:28px;
+  height:28px;
+  margin:auto;
+  border-radius:8px;
+  display:grid;
+  place-items:center;
+  font:800 10px Manrope;
+}
+.status-count.new{background:#e9f2ff;color:#2368cd}
+.status-count.repair{background:#f2ebff;color:#7652c5}
+.status-count.parts{background:#fff5df;color:#ad7014}
+.store-status-card>footer{display:flex;justify-content:space-between;padding:11px 16px;border-top:1px solid #edf0f3;background:#fafbfc;color:#748195;font-size:8px}
+.store-status-card>footer b{color:#31445b}
+@media(max-width:650px){.store-status-head,.store-status-list article{grid-template-columns:minmax(95px,1fr) 34px 62px 62px;gap:5px}.store-status-head{padding-inline:10px}.store-status-list{padding-inline:10px}}

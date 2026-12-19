@@ -1,0 +1,78 @@
+# CSM — moderniseret React-version
+
+En ny, containerklar udgave af et klassiske CSM. Klienten er skrevet i React og TypeScript, API'et kører på Node/Express, og data gemmes i PostgreSQL i sin egen container.
+Denne er customized til Fixphone, men man kan tage deres produkter og priser ud af den og fork den til en neutral udgave
+## Start
+
+Forudsætning: Docker Desktop eller en anden Docker Compose-kompatibel installation.
+
+
+```bash
+docker compose up --build
+```
+
+Åbn derefter `http://localhost:8080`.
+
+Den første administrator bruger brugernavnet `admin`. Angiv adgangskoden med `ADMIN_PASSWORD` i en lokal `.env`-fil før første opstart.
+
+Skift `SESSION_SECRET`, `DB_PASSWORD` og `ADMIN_PASSWORD` via den lokale `.env` før produktionsbrug. Sæt `COOKIE_SECURE=true`, når løsningen ligger bag HTTPS. Data og uploadede dokumenter ligger i navngivne Docker-volumener og overlever genstart og opgradering af app-containeren. `.env`, databasedata og uploads er ikke en del af Git-backuppen.
+
+## Funktioner
+
+- Login og rollefelt med sikre, HTTP-only sessions
+- Dashboard med åbne, nye, prioriterede og reservedelsafventende aktiviteter
+- Direkte åbning med aktivitetsnummer samt avanceret søgning og filtrering
+- Oprettelse via Kunde, Partner, AON, KF eller Andet
+- Kunde-, produkt-, garanti-, leverings- og afregningsdata
+- Kø, status, prioritet og ansvarlig medarbejder
+- Styret statusworkflow med understatus, ETA, lukkekode, lukningskontrol, genåbning og valgfri kundemail
+- Dokumentupload og download
+- Katalogkoblede reservedelsordrer, udlevering, retur, DOA, WPIB, erstatningsbestilling og samlet historik
+- Tilbud med flere linjer, e-mail, accept/afvisning og automatisk reservedelsbestilling
+- Fakturagrundlag med linjer, betalingsbetingelser, statuskontrol, print og kreditnota
+- Kunde- og beskedhistorik
+- Komplet revisionsspor pr. aktivitet
+- Kundeoprettelse og kundekartotek
+- Printvenlige sags- og rapportvisninger
+- Responsivt layout til desktop, tablet og mobil
+
+FSC, Adler, Blueline/Fujitsu-regler, ScalePoint-statusintegration og automatisk forsikringsmail er bevidst udfaset. Historiske navne kan stadig forekomme som almindelige kø-/leverandørværdier ved datamigrering.
+
+Økonomisystemet er leverandørneutralt konfigureret under **Indstillinger → Økonomisystemer**. Her kan en administrator oprette og aktivere Navision, Billy, Dinero eller en anden API-baseret connector. API-nøgler krypteres, og nye fakturagrundlag knyttes til den aktive forbindelse. Leverandørspecifik eksport og bogføring implementeres som separate connector-moduler, når det valgte systems adgangsoplysninger og ønskede workflow er fastlagt.
+
+Kundekommunikation sker kun via e-mail. SMTP-server, port, STARTTLS/SSL, brugernavn, krypteret adgangskode og afsender konfigureres under **Indstillinger → Kommunikation** og kan forbindelsestestes. SMS er ikke en aktiv kanal; indstillingssiden reserverer alene plads til en fremtidig SMS-gateway.
+
+## Arkitektur
+
+- `src/`: React-klient
+- `server/`: API, sessions, databaseskema og startdata
+- `docker-compose.yml`: app + separat PostgreSQL
+- `server/schema.sql`: idempotent databaseskema og relevante søgeindekser
+- `data/uploads`: dokumentlager i udvikling; Docker bruger et persistent volume
+
+## Lokal udvikling
+
+Start en PostgreSQL-database og sæt `DATABASE_URL`, eller brug kun database-servicen fra Compose. Kør derefter:
+
+```bash
+npm install
+npm run dev
+```
+
+Produktionsbuild kontrolleres med:
+
+```bash
+npm run build
+```
+
+## Migrering fra det gamle CSM
+
+Den gamle løsning indeholder mange års SQL Server-udvidelser. En sikker produktionsmigrering bør udføres som en separat ETL-kørsel:
+
+1. Eksportér kunder, brugere, aktiviteter og aktivitetsdetaljer fra den aktive SQL Server — ikke fra tilfældige udviklingskopier.
+2. Kortlæg gamle status-, kø-, betalings- og leverandør-id'er til de nye tekstværdier.
+3. Migrér aktiviteter først og derefter historik, dele, tilbud og dokumentmetadata med de oprindelige id'er bevaret i en sporingskolonne.
+4. Kopiér dokumentfiler til upload-volumen og kontrollér filstørrelse/hash.
+5. Sammenlign antal åbne/lukkede aktiviteter og stikprøver på komplette sagsforløb før overgang.
+
+Der er bevidst ikke indbygget automatisk import fra kildekodemappens konfigurationsfiler, da de kan indeholde forældede forbindelser og ikke nødvendigvis er den autoritative produktionsdatabase.
