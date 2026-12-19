@@ -17,6 +17,33 @@ Den første administrator bruger brugernavnet `admin`. Angiv adgangskoden med `A
 
 Skift `SESSION_SECRET`, `DB_PASSWORD` og `ADMIN_PASSWORD` via den lokale `.env` før produktionsbrug. Sæt `COOKIE_SECURE=true`, når løsningen ligger bag HTTPS. Data og uploadede dokumenter ligger i navngivne Docker-volumener og overlever genstart og opgradering af app-containeren. `.env`, databasedata og uploads er ikke en del af Git-backuppen.
 
+## Lokal testserver (Docker Desktop på Windows)
+
+```powershell
+docker compose -f docker-compose.local.yml up -d --build
+```
+
+Åbn `http://localhost:8090` og log ind med **admin / Admin1234** (sæt `ADMIN_PASSWORD` i `.env` for at ændre det før første start). Den lokale opsætning bruger almindelige cookies over http; `docker-compose.yml` er produktionsopsætningen til csm.winther-it.dk og kræver HTTPS.
+
+Stop med `docker compose -f docker-compose.local.yml down` (data bevares) – tilføj `-v` for at slette alle data.
+
+## Udvidelser (december 2026)
+
+Nye funktioner ligger i `server/extensions.ts` og `src/Extensions.tsx`, så de eksisterende filer kun har små koblingspunkter:
+
+- **Indstillinger › Firmaoplysninger** – navn, CVR, adresse, kontakt, bank, betalingsfrist, fakturatekst og logo. Bruges overalt (sidemenu, login, portaler, PDF'er, mail, kasse).
+- **Logistik** – *Luk sager* med scanner (sagsnr. + serienr./IMEI, lukkekode, label/servicerapport), *Dagens forsendelser* med afhentningskvittering til fragtføreren og *Find pakkeseddel*.
+- **Overførsler mellem butikker** – afsendte varer står som *undervejs*, til modtagerbutikken kvitterer; "Send varer" direkte fra eget lager.
+- **Servicebiler (VanKit)** – lager i teknikerens bil med standardantal og genopfyldning.
+- **Fejlsøgning ("Spørge Jørgen")** – beslutningstræer, som teknikere følger på sagen; resultatet gemmes i historikken.
+- **Nyheder og servicebulletiner** – på dashboardet og på sager med matchende fabrikat.
+- **Partnerportal** – partnere ser egne sager, statushistorik, besvarer prisoverslag og henter fakturaer som PDF.
+- **Aktiviteter** – gemte søgninger, kolonnevalg, dubletadvarsel ved oprettelse og beskyttelse mod samtidig redigering.
+
+## Accepttest
+
+`bash scripts/acceptance/run-all.sh` kører 146+ kontroller mod en kørende **testinstallation** (standard: `http://localhost:8090`). Scriptene opretter testdata – kør dem aldrig mod produktion. Se kommentaren i `run-all.sh` for andre adresser.
+
 ## Funktioner
 
 - Login og rollefelt med sikre, HTTP-only sessions

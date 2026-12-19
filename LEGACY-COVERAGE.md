@@ -1,5 +1,30 @@
 # Funktionsaudit: klassisk CSM mod React-versionen
 
+> **Opdatering 19. december 2026** – følgende huller fra auditten nedenfor er lukket. Nedenstående tabeller er rettet tilsvarende; øvrig tekst er bevaret som historik.
+>
+> | Område | Nu |
+> |---|---|
+> | Firmaoplysninger | Ny indstillingsboks (navn, slogan, CVR, adresse, kontakt, bank, betalingsfrist, fakturatekst, logo). Bruges i sidemenu, login, portaler, PDF'er (rapporter, faktura, prisoverslag, ordre), mail-afsender og kasse. |
+> | Faktura-PDF | Firmahoved med logo/adresse/CVR, kolonner, momsspecifikation, betalingslinje (bank, forfald, fakturanr.) og fodtekst. |
+> | Partnerportal | Statushistorik, prisoverslag med accept/afvis, fakturaer og kreditnotaer med PDF-download (kun egne sager, kun endelige fakturaer). |
+> | `Logistics/LukSager/Luk_IOS_Sager.aspx` | **Indført** som Logistik › Luk sager: scan sagsnr. + serienr./IMEI, lukkekode, label og servicerapport med/uden pris; ombytning kræver bekræftelse; respekterer blokeringer. GSX udfaset. |
+> | `Logistics/Packages/PackagesOfTheDay*.aspx`, `FindPackage.aspx` | **Indført** som Logistik › Dagens forsendelser (pr. butik/dato/retning + PDF-afhentningskvittering med underskriftsfelt) og Find pakkeseddel. |
+> | Overførsler mellem butikker | Lageranmodninger afsendes nu som **undervejs** og kvitteres af modtagerbutikken (difference noteres); afsender kan annullere; "Send varer" direkte fra eget lager. |
+> | `Activity/VanKit2.aspx`, `Logistics/ServiceCar*`, `Warehouse/VanKit*` | **Indført**: servicebil som lager med tilknyttet tekniker, standardantal pr. vare og genopfyldning fra butikken (som overførsel undervejs). |
+> | `FlowChart.aspx` / `FlowCharts.aspx` ("Spørge Jørgen") | **Indført**: fejlsøgningsflows med Ja/Nej/Næste-trin, editor under Indstillinger, fane "Fejlsøgning" på sagen; forløb valideres og gemmes i historikken. |
+> | `Admin/SB*.aspx`, `Admin/Message*.aspx` | **Indført**: nyheder, servicebulletiner og procedurer med vigtighed, gyldighed, læst-markering; bulletiner vises på sager med matchende fabrikat. |
+> | Gemte søgeskabeloner og kolonnevalg (`Activities2.aspx`) | **Indført**: gemte søgninger (private/delte) og kolonnevalg (14 kolonner), huskes pr. browser og gemmes med søgningen. |
+> | Dublet/åben sag på serienr. | **Indført**: advarsel ved oprettelse ved åbne sager eller sager lukket inden for 90 dage. |
+> | Samtidig redigering | **Indført**: sagen afvises med 409, hvis den er ændret siden den blev åbnet; fejl ved gem vises nu. |
+> | Dokumenter | Omdøbning og bekræftelse før sletning; sletning og omdøbning logges i historikken. |
+> | Dashboard | Dynamisk ugedag; "Nye i dag" tæller kun dagens nye; "Høj prioritet" medtager Kritisk. |
+> | Profil | Profilknappen åbner "Skift adgangskode" (kræver nuværende kode, logger øvrige sessioner ud). |
+> | Fejlrettelse | Oprettelse af forsendelse fejlede altid ("status is not defined") – rettet. |
+>
+> Fortsat bevidst udeladt: Apple GSX/FMI, Fujitsu FSC/WCM/Adler, Xerox, ScalePoint, Kunde-/KF-forsikringssærflows (Tryg 6000/5823, aldersafskrivning) og intranetdelen (medarbejderfotos, månedens medarbejder, SMS). Produktionsdata kan først migreres, når der er adgang til den aktive SQL Server – de fundne scripts indeholder kun skema.
+>
+> Accepttest: `bash scripts/acceptance/run-all.sh` (146+ kontroller mod en kørende testinstallation).
+
 Audit udført 26. august 2026 ud fra alle produktionsrelevante `.aspx`-sider og deres code-behind i `WebSiteKopi/CSM`, API/datamodel i den nye løsning samt en skrivebeskyttet browsergennemgang af alle nye menuer og aktivitetsfaner.
 
 Status: **Indført** = den centrale funktion virker. **Delvist** = en enklere udgave findes. **Mangler** = ikke implementeret eller kun en visuel pladsholder. **Udfaset** = skal efter aftale ikke videreføres.
@@ -18,7 +43,7 @@ React-versionen har en moderne, sammenhængende kerne, men har endnu ikke 100 % 
 | `ActivityList.aspx` / `PrintList.aspx` | **Mangler** | Ingen rigtig kø-/arbejdsliste eller udskrift. Dashboard-knappen “Udskriv kø” har ingen handling. |
 | `History.aspx` | **Indført og udvidet** | Serie/IMEI-, kunde- og referencesøgning, antal besøg og links til tidligere sager. |
 | `PartsHistory.aspx` | **Indført (kerne)** | Samlet søgbar bestillings-, udleverings-, retur-, DOA- og WPIB-historik med ordre-/returreferencer og direkte sagslinks. |
-| `FlowChart.aspx` / `FlowCharts.aspx` | **Mangler** | “Spørge Jørgen”-beslutningsflowet er ikke overført. |
+| `FlowChart.aspx` / `FlowCharts.aspx` | **Indført** | Fejlsøgningsflows med editor og fane på sagen (dec. 2026). |
 | `Adler/Default.aspx` | **Udfaset** | Eksternt Adler-opslag fjernet efter aftale. |
 | FSC/WCM-opslag | **Udfaset** | Eksternt FSC-opslag fjernet efter aftale; lokal reservedelsregistrering beholdes. |
 
@@ -32,7 +57,7 @@ React-versionen har en moderne, sammenhængende kerne, men har endnu ikke 100 % 
 | `NewActivityByCustomer.aspx` | **Mangler som særflow** | Alder, nypris, maksimal erstatning/kontantafregning og 6000/5823-valg mangler. |
 | `NewActivityByKF.aspx` | **Mangler som særflow** | KF-specifikke felter og regler mangler. |
 | `NewActivityByPartner.aspx` | **Indført (kerne)** | Partner, partnerreference, modtagelsesdato, kunde-/kontaktdata, fax og alternativ leveringsadresse samt partnerstandarder for team og kø. |
-| Dublet/åben sag på serienr. | **Delvist** | Historikken viser tidligere sager, men oprettelsen advarer/genåbner ikke automatisk. |
+| Dublet/åben sag på serienr. | **Indført** | Advarsel ved oprettelse ved åbne/nyligt lukkede sager på samme enhed. |
 | Rapport/følgeseddel/labels efter oprettelse | **Mangler** | Kan ikke genereres. |
 
 De efterspurgte oprettelsesfelter er nu indført, herunder partner-indleveringsdato, adresse 2/fax, konfiguration, installationsdato, skader/tilbehør, fejlkode, servicetype, selvhenter/fragt og startstatus. Produkt- og reparationsskabeloner, dubletadvarsel, rapporter/labels og automatisk Apple FMI-opslag mangler fortsat; FMI-status kan registreres manuelt.
@@ -48,7 +73,7 @@ De efterspurgte oprettelsesfelter er nu indført, herunder partner-indleveringsd
 | Reparation | **Indført (felter)** | Egen redigerbar fane med reparationstekst, tidsforbrug, beregnet pris, tilbudspris og afvisningsgebyr. Skabeloner og særskilt momsberegning mangler. |
 | Levering | **Indført (felter)** | Egen redigerbar fane med selvafhentning, transportør, tracking/reference, leveringsmodtager/adresse og note. Pakke-/forsendelsesobjekter mangler. |
 | Faktura | **Indført (felter)** | Egen redigerbar fane med fakturamodtager/adresse, debitor, kontrol/faktureret, flatrate/bonus, leverandørreference og note. Eksterne faktura-/kreditnotalinks mangler. |
-| Links | **Mangler** | Konfigurerede aktivitetslinks er ikke videreført. |
+| Links | **Indført (kerne)** | Pakkesporing og “Kopiér sag”. |
 
 ## Status og workflow
 
@@ -154,7 +179,7 @@ FSC, Adler, Blueline/Fujitsu-regler, ScalePoint-statusintegration og automatisk 
 | 5 | `Activity/Documents.aspx` | **Delvist** | Liste, hent, slet og omdøb fra aktive/gamle scanningsmapper. |
 | 6 | `Activity/Email.aspx` | **Delvist** | Rigtig afsendelse, To/From/Bcc, validering og tilbudsbilag. |
 | 7 | `Activity/FscWcmParts.aspx` | **Udfaset/erstattet** | Eksternt FSC-katalog udfaset; lokale katalogordrer, DOA/WPIB og erstatningsbestilling er indført. |
-| 8 | `Activity/Links.aspx` | **Mangler** | Dynamiske links efter aktivitet/rettigheder. |
+| 8 | `Activity/Links.aspx` | **Indført (kerne)** | Pakkesporing og “Kopiér sag”. |
 | 9 | `Activity/PartOrder.aspx` | **Indført (kerne)** | Ordrenummer, reference, bestilling, annullering, genbestilling og statusspor. |
 | 10 | `Activity/PartReturn.aspx` | **Ingen aktiv funktion** | Originalsiden er kun en tom skal; returlogikken ligger i `PartSupply.aspx`. |
 | 11 | `Activity/Parts2.aspx` | **Indført (kerne)** | Samlet aktivitetsliste med handlinger for bestilling, udlevering, retur og erstatningsforløb. |
@@ -170,13 +195,13 @@ FSC, Adler, Blueline/Fujitsu-regler, ScalePoint-statusintegration og automatisk 
 | 21 | `Activity/Status.aspx` | **Indført (kerne)** | Statuswizard, under-/lukkekode, ETA, lukningskontrol, e-mail og admin-genåbning. ScalePoint-regler er udfaset. |
 | 22 | `Activity/Summary.aspx` | **Delvist** | Samlet sagsoversigt, workflowstatus, links og typehistorik. |
 | 23 | `Activity/Upload.aspx` | **Indført/delvist** | Multifil-upload er indført; filservernavngivning og gamle scanningsmapper mangler. |
-| 24 | `Activity/VanKit2.aspx` | **Mangler** | Teknikerens varebilslager efter bruger/lager/leverandør. |
+| 24 | `Activity/VanKit2.aspx` | **Indført** | Servicebil som lager med tekniker, standardantal og genopfyldning (dec. 2026). |
 | 25 | `ActivityList.aspx` | **Mangler** | Vælg kø og åbn printvisning. |
 | 26 | `Adler/Default.aspx` | **Udfaset** | Adler-serienummer-/garantiopslag og logning. |
 | 27 | `ConfirmationReport.aspx` | **Mangler** | Kunde-/produkt-/opgave-/leveringsrapport med konfigurerede tekster. |
 | 28 | `Default.aspx` | **Indført** | Hovedindgang/menu; ny løsning har desuden dashboard. |
-| 29 | `FlowChart.aspx` | **Mangler** | Ét trin i beslutningsflow med svar og historik. |
-| 30 | `FlowCharts.aspx` | **Mangler** | Oversigt over “Spørge Jørgen”-flows. |
+| 29 | `FlowChart.aspx` | **Indført** | Trin med Ja/Nej/Næste, tilbage, note og historik. |
+| 30 | `FlowCharts.aspx` | **Indført** | Oversigt og editor under Indstillinger. |
 | 31 | `History.aspx` | **Indført og udvidet** | Serienummerhistorik; ny løsning har også kunde/IMEI og antal besøg. |
 | 32 | `Invoice.aspx` | **Indført/anderledes** | Leverandørneutralt grundlag med Bill-to, linjer, kontrolflow, print og kreditnota; ekstern bogføring/PDF mangler. |
 | 33 | `NewActivity2.aspx` | **Delvist** | Standard/salg, historik/genåbning, skader, tilbehør og print. Blueline/Fujitsu og FSC er udfaset. |
