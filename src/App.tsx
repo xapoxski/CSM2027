@@ -53,6 +53,7 @@ import type { Activity, Lookups, User } from "./types";
 import PosPage from "./PosPage";
 import { SupplierReturnsPanel } from "./SupplierReturns";
 import { ProfileSettings, UserPermissionsDialog } from "./Profiles";
+import { ActivityPrintMenu, WorklistDialog } from "./Printing";
 import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, TroubleshootingPanel, TroubleshootingSettings, BulletinBoard, BulletinSettings, VanKitPanel, SavedSearches, ChangePasswordDialog, companyNameSync } from "./Extensions";
 import { PartnerPortalPage, PublicIntakePage, PublicPhotoUploadPage, PublicQuoteResponsePage } from "./ExternalPortals";
 
@@ -668,12 +669,15 @@ function Dashboard({
   openActivity,
   newActivity,
   navigate,
+  user,
 }: {
   openActivity: (id: number) => void;
   newActivity: () => void;
   navigate: (page: Page) => void;
+  user?: User;
 }) {
-  const [data, setData] = useState<any>();
+  const [data, setData] = useState<any>(),
+    [worklist, setWorklist] = useState(false);
   useEffect(() => {
     api("/dashboard").then(setData);
   }, []);
@@ -772,7 +776,7 @@ function Dashboard({
             <small>Find tidligere reparationer</small>
           </button>
           <button
-            onClick={() => window.open("/api/reports/activities.pdf", "_blank")}
+            onClick={() => setWorklist(true)}
           >
             <span>
               <Printer />
@@ -789,6 +793,7 @@ function Dashboard({
           </button>
         </div>
       </section>
+      {worklist && <WorklistDialog close={() => setWorklist(false)} me={user} />}
     </>
   );
 }
@@ -2982,32 +2987,7 @@ function ActivityDetail({
           </div>
           <div>
             <Badge tone={statusTone[a.status] || "gray"}>{a.status}</Badge>
-            <Button
-              kind="secondary"
-              onClick={() =>
-                window.open(
-                  "/api/activities/" + a.id + "/report.pdf?type=service",
-                  "_blank",
-                )
-              }
-            >
-              <Printer />
-              Udskriv
-            </Button>
-            <Button
-              kind="ghost"
-              title="Udskriv på din labelprinter"
-              onClick={() =>
-                window.open(
-                  "/api/activities/" + a.id + "/label.print",
-                  "_blank",
-                  "noopener,noreferrer",
-                )
-              }
-            >
-              <Printer />
-              Label
-            </Button>
+            <ActivityPrintMenu id={a.id} canFinance={canFinance} />
             <Button onClick={() => setShowStatus(true)}>
               <Clock3 />
               Ny status
@@ -12949,6 +12929,7 @@ function InternalApp() {
         openActivity={openActivity}
         newActivity={() => setPage("new")}
         navigate={setPage}
+        user={user}
       />
     ) : page === "overview" ? (
       <OperationsOverview openActivity={openActivity} />

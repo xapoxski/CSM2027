@@ -25,6 +25,7 @@ import {
 import { registerPosRoutes } from "./pos.js";
 import { andStoreScope, isStoreScoped, initStoreScope, storeScopeGuard, storeScopeSql } from "./store-scope.js";
 import { initProfiles, registerProfileRoutes } from "./profiles.js";
+import { registerWorklistRoutes } from "./worklist.js";
 import { initSupplierReturns, registerSupplierReturnRoutes } from "./supplier-returns.js";
 import { company, companyAddressLines, companyBankLine, companyLogoBuffer, initExtensions, registerExtensionRoutes, sendStockRequest } from "./extensions.js";
 import { consumeReservedActivityParts } from "./inventory.js";
@@ -7155,6 +7156,7 @@ app.patch("/api/users/:id", requireAuth, async (req, res) => {
 
 registerExtensionRoutes(app, { pdfBuffer, pdfTitle, canOperateWarehouse });
 registerProfileRoutes(app);
+registerWorklistRoutes(app);
 registerSupplierReturnRoutes(app, { pdfBuffer, pdfTitle, canOperateWarehouse, hasPermission });
 registerPosRoutes(app);
 app.use(express.static(path.join(process.cwd(), "dist")));

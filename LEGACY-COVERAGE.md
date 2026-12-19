@@ -24,10 +24,11 @@
 > | Rettigheder pr. butik (`Users`/`*ProfileAccess`) | **Indført**: "Kun egen butiks sager" pr. medarbejder (Indstillinger › Brugere › Butik og lager). Begrænser lister, sagsoversigt, overblik, historik, reservedelslister, fakturaliste, logistik, rapporter og Luk sager-scanneren; direkte adgang til sagen og dens dele, tilbud, dokumenter, forsendelser og fakturaer afvises (404). Sager uden butik og egne ansvarlige sager er altid synlige; nye sager lægges i egen butik. Gælder ikke administratorer/revisorer. |
 > | Rettighedsprofiler (`*ProfileAccess`, menuadgang) | **Indført** under Indstillinger › Rettighedsprofiler: navngivne profiler med rettigheder og synlige menupunkter (fire standardprofiler: Butiksmedarbejder, Tekniker, Lager og logistik, Økonomi). Medarbejderens rettigheder = profil + egne tilføjelser; rettighedsdialogen viser danske navne grupperet og markerer, hvad der kommer fra profilen. Ændringer slår igennem med det samme. Menupunkter skjules kun i menuen – data beskyttes af rettighederne og "Kun egen butiks sager". |
 > | Sikkerhed | Den åbne `/uploads`-rute er fjernet (filer hentes kun via sagens dokumenter med adgangskontrol). Dubletadvarslen viser kun "sag i anden butik" uden sagsnr./kunde for butiksbegrænsede medarbejdere. |
+> | `PrintList.aspx`, `ActivityList.aspx`, `Activity/Print.aspx` | **Indført**: "Udskriv kø" på Overblik åbner arbejdslisten (kø, tekniker/ikke tildelt, butik, status) som liggende A4-PDF med kunde, produkt/serie, opgave, status/tekniker, arbejdsdage, ETA og bestilte dele; sorteret efter prioritet, ETA og alder og begrænset af "Kun egen butiks sager". Sagen har en udskriftsmenu: servicerapport med/uden priser, kunderapport/kvittering, følgeseddel og label. |
 >
 > Fortsat bevidst udeladt: Apple GSX/FMI, Fujitsu FSC/WCM/Adler, Xerox, ScalePoint, Kunde-/KF-forsikringssærflows (Tryg 6000/5823, aldersafskrivning) og intranetdelen (medarbejderfotos, månedens medarbejder, SMS). Produktionsdata kan først migreres, når der er adgang til den aktive SQL Server – de fundne scripts indeholder kun skema.
 >
-> Accepttest: `bash scripts/acceptance/run-all.sh` (224 kontroller mod en kørende testinstallation).
+> Accepttest: `bash scripts/acceptance/run-all.sh` (238 kontroller mod en kørende testinstallation).
 
 Audit udført 26. august 2026 ud fra alle produktionsrelevante `.aspx`-sider og deres code-behind i `WebSiteKopi/CSM`, API/datamodel i den nye løsning samt en skrivebeskyttet browsergennemgang af alle nye menuer og aktivitetsfaner.
 
@@ -44,7 +45,7 @@ React-versionen har en moderne, sammenhængende kerne, men har endnu ikke 100 % 
 | `Default.aspx` / CSM-menu | **Indført** | Moderne navigation og dashboard med nøgletal, seneste sager og køfordeling. |
 | `Activities2.aspx` | **Indført (kerne)** | Fritekstsøgning og kombinerbare filtre for åben/lukket, status, kø, team, leverandør, afregning, partner, kilde, prioritet, ansvarlig, datoart/periode, gamle sager og sortering. Kolonnevalg og gemte søgeskabeloner mangler fortsat. |
 | `Quick.aspx` | **Indført** | Skriv et eksakt aktivitetsnummer eller `#nummer` i topfeltet og tryk Enter for at åbne sagen direkte. |
-| `ActivityList.aspx` / `PrintList.aspx` | **Mangler** | Ingen rigtig kø-/arbejdsliste eller udskrift. Dashboard-knappen “Udskriv kø” har ingen handling. |
+| `ActivityList.aspx` / `PrintList.aspx` | **Indført** | Arbejdsliste pr. kø/tekniker/butik/status som PDF (dec. 2026). |
 | `History.aspx` | **Indført og udvidet** | Serie/IMEI-, kunde- og referencesøgning, antal besøg og links til tidligere sager. |
 | `PartsHistory.aspx` | **Indført (kerne)** | Samlet søgbar bestillings-, udleverings-, retur-, DOA- og WPIB-historik med ordre-/returreferencer og direkte sagslinks. |
 | `FlowChart.aspx` / `FlowCharts.aspx` | **Indført** | Fejlsøgningsflows med editor og fane på sagen (dec. 2026). |
@@ -62,7 +63,7 @@ React-versionen har en moderne, sammenhængende kerne, men har endnu ikke 100 % 
 | `NewActivityByKF.aspx` | **Mangler som særflow** | KF-specifikke felter og regler mangler. |
 | `NewActivityByPartner.aspx` | **Indført (kerne)** | Partner, partnerreference, modtagelsesdato, kunde-/kontaktdata, fax og alternativ leveringsadresse samt partnerstandarder for team og kø. |
 | Dublet/åben sag på serienr. | **Indført** | Advarsel ved oprettelse ved åbne/nyligt lukkede sager på samme enhed. |
-| Rapport/følgeseddel/labels efter oprettelse | **Mangler** | Kan ikke genereres. |
+| Rapport/følgeseddel/labels efter oprettelse | **Indført** | Udskriftsmenu på sagen (dec. 2026). |
 
 De efterspurgte oprettelsesfelter er nu indført, herunder partner-indleveringsdato, adresse 2/fax, konfiguration, installationsdato, skader/tilbehør, fejlkode, servicetype, selvhenter/fragt og startstatus. Produkt- og reparationsskabeloner, dubletadvarsel, rapporter/labels og automatisk Apple FMI-opslag mangler fortsat; FMI-status kan registreres manuelt.
 

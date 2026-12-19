@@ -181,3 +181,11 @@ tr.vankit-low td:nth-child(2){color:#b45309;font-weight:700}
 .permission-list label.via-profile{background:#f4f8f2}
 .permission-list b em{font-style:normal;font-size:9px;color:#4d7c0f;margin-left:6px;display:inline-flex;align-items:center;gap:3px}
 .permission-list b em svg{width:11px;height:11px}
+/* Udskriftsmenu på sagen */
+.print-menu{position:relative;display:inline-block}
+.print-menu .button svg:last-child{width:13px;height:13px;margin-left:-2px}
+.print-menu-list{position:absolute;right:0;top:calc(100% + 6px);z-index:20;width:270px;background:#fff;border:1px solid var(--line);border-radius:11px;box-shadow:0 14px 34px #0e1d2e26;padding:6px}
+.print-menu-list button{display:flex;flex-direction:column;align-items:flex-start;width:100%;border:0;background:transparent;text-align:left;padding:9px 11px;border-radius:8px}
+.print-menu-list button:hover{background:#f3f7fb}
+.print-menu-list b{font-size:12px;color:#24344a}
+.print-menu-list small{font-size:10px;color:#7d8998}
