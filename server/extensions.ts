@@ -217,6 +217,7 @@ function validateFlow(b: any): string | null {
 type PdfHelpers = {
   pdfBuffer: (build: (doc: PDFKit.PDFDocument) => void) => Promise<Buffer>;
   pdfTitle: (doc: PDFKit.PDFDocument, title: string, subtitle: string) => void;
+  canOperateWarehouse: (user: Express.Request["user"], warehouseId: number) => boolean;
 };
 const validId = (v: any) => {
   const n = Number(String(v ?? "").replace(/^#|^S-?/i, "").trim());
@@ -264,6 +265,7 @@ export function registerExtensionRoutes(app: Express, helpers: PdfHelpers) {
   registerLogisticsRoutes(app, helpers);
   registerTroubleshootingRoutes(app);
   registerBulletinRoutes(app);
+  registerVanKitRoutes(app, helpers);
 
   // Dubletadvarsel ved oprettelse: åbne sager og sager lukket inden for 90 dage med samme serienr./IMEI
   app.get("/api/activities-serial-check", requireAuth, async (req, res) => {
@@ -484,6 +486,98 @@ function registerTroubleshootingRoutes(app: Express) {
 }
 
 // ---------------------------------------------------------------------------
+// Servicebiler (VanKit): tekniker, standardbeholdning og genopfyldning
+// ---------------------------------------------------------------------------
+function registerVanKitRoutes(app: Express, helpers: PdfHelpers) {
+  const vanKit = async (id: number | null) =>
+    id ? (await query("SELECT w.*,s.name store_name,u.name assigned_user_name FROM warehouses w LEFT JOIN stores s ON s.id=w.store_id LEFT JOIN users u ON u.id=w.assigned_user_id WHERE w.id=$1 AND w.warehouse_type='VanKit'", [id])).rows[0] : null;
+  app.get("/api/vankits", requireAuth, async (req, res) => {
+    const r = await query(
+      `SELECT w.id,w.code,w.name,w.store_id,w.assigned_user_id,w.active,s.name store_name,u.name assigned_user_name,
+         COALESCE(sum(ws.quantity),0)::int units,
+         count(*) FILTER (WHERE ws.reorder_level>0 AND ws.quantity<ws.reorder_level)::int below_level,
+         (SELECT count(*)::int FROM stock_requests sr WHERE sr.to_warehouse_id=w.id AND sr.status='Afsendt') in_transit
+       FROM warehouses w LEFT JOIN stores s ON s.id=w.store_id LEFT JOIN users u ON u.id=w.assigned_user_id
+       LEFT JOIN warehouse_stock ws ON ws.warehouse_id=w.id
+       WHERE w.warehouse_type='VanKit' AND w.active GROUP BY w.id,s.name,u.name ORDER BY s.name,w.name`,
+    );
+    res.json(r.rows.map((x: any) => ({ ...x, can_operate: helpers.canOperateWarehouse(req.user, x.id), is_mine: Number(x.assigned_user_id) === req.user!.id })));
+  });
+  app.put("/api/vankits/:id/assign", requireAuth, requirePermission("inventory.manage"), async (req, res) => {
+    const v = await vanKit(validId(req.params.id));
+    if (!v) return res.status(404).json({ error: "Servicebilen findes ikke" });
+    const userId = req.body.assigned_user_id ? validId(req.body.assigned_user_id) : null;
+    if (userId && !(await query("SELECT 1 FROM users WHERE id=$1 AND active", [userId])).rowCount) return res.status(400).json({ error: "Ukendt medarbejder" });
+    await query("UPDATE warehouses SET assigned_user_id=$1,updated_at=now() WHERE id=$2", [userId, v.id]);
+    res.json(await vanKit(v.id));
+  });
+  // Indhold: beholdning, standardantal, undervejs og forslag til genopfyldning
+  app.get("/api/vankits/:id/items", requireAuth, async (req, res) => {
+    const v = await vanKit(validId(req.params.id));
+    if (!v) return res.status(404).json({ error: "Servicebilen findes ikke" });
+    const r = await query(
+      `SELECT ws.part_catalog_id,ws.quantity,ws.reserved_quantity,ws.reorder_level,ws.location,p.part_number,p.description,p.manufacturer,
+         COALESCE((SELECT sum(sr.quantity) FROM stock_requests sr WHERE sr.to_warehouse_id=ws.warehouse_id AND sr.part_catalog_id=ws.part_catalog_id AND sr.status='Afsendt'),0)::int in_transit,
+         COALESCE((SELECT sum(x.quantity-x.reserved_quantity) FROM warehouse_stock x WHERE x.warehouse_id IN (SELECT id FROM warehouses WHERE store_id=$2 AND id<>$1 AND active AND warehouse_type<>'VanKit') AND x.part_catalog_id=ws.part_catalog_id),0)::int store_available
+       FROM warehouse_stock ws JOIN part_catalog p ON p.id=ws.part_catalog_id
+       WHERE ws.warehouse_id=$1 AND (ws.quantity>0 OR ws.reorder_level>0) ORDER BY p.part_number`,
+      [v.id, v.store_id],
+    );
+    res.json({
+      vankit: { ...v, can_operate: helpers.canOperateWarehouse(req.user, v.id) },
+      items: r.rows.map((x: any) => ({ ...x, suggested: Math.max(0, Number(x.reorder_level) - Number(x.quantity) - Number(x.in_transit)) })),
+    });
+  });
+  // Standardantal pr. vare i bilen (genbestillingsniveau)
+  app.put("/api/vankits/:id/levels", requireAuth, requirePermission("inventory.manage"), async (req, res) => {
+    const v = await vanKit(validId(req.params.id));
+    const part = validId(req.body.part_catalog_id), level = Number(req.body.reorder_level);
+    if (!v || !part) return res.status(404).json({ error: "Servicebil eller vare findes ikke" });
+    if (!Number.isInteger(level) || level < 0 || level > 9999) return res.status(400).json({ error: "Standardantal skal være et helt tal mellem 0 og 9999" });
+    if (!(await query("SELECT 1 FROM part_catalog WHERE id=$1", [part])).rowCount) return res.status(404).json({ error: "Varen findes ikke" });
+    await query(
+      "INSERT INTO warehouse_stock(warehouse_id,part_catalog_id,quantity,reorder_level) VALUES($1,$2,0,$3) ON CONFLICT(warehouse_id,part_catalog_id) DO UPDATE SET reorder_level=$3,updated_at=now()",
+      [v.id, part, level],
+    );
+    res.json({ ok: true });
+  });
+  // Genopfyld: sender varer fra butikslager til bilen som overførsler (undervejs, kvitteres af teknikeren)
+  app.post("/api/vankits/:id/refill", requireAuth, async (req, res) => {
+    const v = await vanKit(validId(req.params.id));
+    if (!v) return res.status(404).json({ error: "Servicebilen findes ikke" });
+    const from = validId(req.body.from_warehouse_id);
+    if (!from || from === v.id) return res.status(400).json({ error: "Vælg det lager, varerne sendes fra" });
+    if (!helpers.canOperateWarehouse(req.user, from)) return res.status(403).json({ error: "Du kan kun sende varer fra et lager, du har adgang til" });
+    const lines = (Array.isArray(req.body.lines) ? req.body.lines : [])
+      .map((l: any) => ({ part: validId(l.part_catalog_id), qty: Number(l.quantity) }))
+      .filter((l: any) => l.part && Number.isInteger(l.qty) && l.qty > 0);
+    if (!lines.length) return res.status(400).json({ error: "Der er ingen varer at genopfylde" });
+    const client = await pool.connect();
+    const created: string[] = [];
+    try {
+      await client.query("BEGIN");
+      for (const l of lines) {
+        const seq = (await client.query("SELECT nextval('stock_requests_id_seq')::int id")).rows[0].id;
+        const number = `OV-${new Date().getFullYear()}-${String(seq).padStart(6, "0")}`;
+        const r = await client.query(
+          "INSERT INTO stock_requests(id,request_number,part_catalog_id,from_warehouse_id,to_warehouse_id,quantity,note,requested_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",
+          [seq, number, l.part, from, v.id, l.qty, `Genopfyldning af servicebil ${v.name}`, req.user!.id],
+        );
+        await sendStockRequest(client, r.rows[0], req.user!.id, null);
+        created.push(number);
+      }
+      await client.query("COMMIT");
+      res.status(201).json({ created });
+    } catch (e: any) {
+      await client.query("ROLLBACK");
+      res.status(400).json({ error: e.message });
+    } finally {
+      client.release();
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Servicebulletiner og nyheder
 // ---------------------------------------------------------------------------
 function registerBulletinRoutes(app: Express) {
@@ -548,6 +642,36 @@ function registerBulletinRoutes(app: Express) {
     if (id) await query("INSERT INTO bulletin_reads(bulletin_id,user_id) SELECT id,$2 FROM bulletins WHERE id=$1 ON CONFLICT DO NOTHING", [id, req.user!.id]);
     res.status(204).end();
   });
+}
+
+// Overførsel mellem lagre/butikker i to trin: Afsendt (undervejs) -> Modtaget
+export async function sendStockRequest(client: any, request: any, userId: number, carrierRef: string | null) {
+  const tracking = await client.query("SELECT tracking_mode FROM part_catalog WHERE id=$1", [request.part_catalog_id]);
+  if (tracking.rows[0]?.tracking_mode && tracking.rows[0].tracking_mode !== "Ingen")
+    throw new Error("Sporbare varer (IMEI/serienr.) flyttes via lageroptælling eller leverandørmodtagelse, så enhedshistorikken bevares");
+  const stock = await client.query(
+    "SELECT quantity-reserved_quantity available FROM warehouse_stock WHERE warehouse_id=$1 AND part_catalog_id=$2 FOR UPDATE",
+    [request.from_warehouse_id, request.part_catalog_id],
+  );
+  if (!stock.rowCount || Number(stock.rows[0].available) < Number(request.quantity))
+    throw new Error("Der er ikke længere nok varer på det afgivende lager");
+  await client.query(
+    "UPDATE warehouse_stock SET quantity=quantity-$1,updated_at=now() WHERE warehouse_id=$2 AND part_catalog_id=$3",
+    [request.quantity, request.from_warehouse_id, request.part_catalog_id],
+  );
+  const to = (await client.query("SELECT name FROM warehouses WHERE id=$1", [request.to_warehouse_id])).rows[0];
+  await client.query(
+    "INSERT INTO inventory_transactions(part_catalog_id,from_warehouse_id,transaction_type,quantity,reason_code,reference,note,created_by) VALUES($1,$2,'overførsel',$3,$4,$5,$6,$7)",
+    [request.part_catalog_id, request.from_warehouse_id, request.quantity, `Afsendt – undervejs til ${to?.name || "andet lager"}`, request.request_number, request.note, userId],
+  );
+  await client.query(
+    "UPDATE part_catalog SET stock_quantity=(SELECT COALESCE(sum(quantity),0) FROM warehouse_stock WHERE part_catalog_id=$1),updated_at=now() WHERE id=$1",
+    [request.part_catalog_id],
+  );
+  await client.query(
+    "UPDATE stock_requests SET status='Afsendt',decided_by=COALESCE(decided_by,$1),decided_at=COALESCE(decided_at,now()),shipped_by=$1,shipped_at=now(),carrier_reference=$2,updated_at=now() WHERE id=$3",
+    [userId, carrierRef, request.id],
+  );
 }
 
 export { pool };

@@ -1148,3 +1148,199 @@ export function BulletinSettings() {
     </section>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Servicebiler (VanKit)
+// ---------------------------------------------------------------------------
+export function VanKitPanel({ canManage }: { canManage: boolean }) {
+  const [vans, setVans] = useState<any[]>([]),
+    [sel, setSel] = useState<number>(),
+    [data, setData] = useState<any>(),
+    [users, setUsers] = useState<any[]>([]),
+    [warehouses, setWarehouses] = useState<any[]>([]),
+    [parts, setParts] = useState<any[]>([]),
+    [from, setFrom] = useState(""),
+    [qty, setQty] = useState<Record<number, number>>({}),
+    [addPart, setAddPart] = useState(""),
+    [error, setError] = useState(""),
+    [notice, setNotice] = useState("");
+  const loadVans = () => api<any[]>("/vankits").then(setVans);
+  const loadItems = async (id: number) => {
+    const d = await api<any>(`/vankits/${id}/items`);
+    setData(d);
+    setQty(Object.fromEntries(d.items.map((x: any) => [x.part_catalog_id, x.suggested])));
+  };
+  useEffect(() => {
+    void loadVans();
+    api<any>("/lookups").then((l) => setUsers(l.users || [])).catch(() => {});
+    api<any[]>("/warehouses").then(setWarehouses).catch(() => {});
+  }, []);
+  useEffect(() => {
+    if (!sel) return setData(undefined);
+    setError("");
+    setNotice("");
+    void loadItems(sel);
+  }, [sel]);
+  useEffect(() => {
+    if (canManage && sel && !parts.length) api<any[]>("/part-catalog").then(setParts).catch(() => {});
+  }, [sel]);
+  if (!vans.length && !canManage) return null;
+  const van = data?.vankit;
+  const sources = warehouses.filter((w) => w.can_operate && w.warehouse_type !== "VanKit");
+  async function act(fn: () => Promise<any>, ok: string) {
+    setError("");
+    setNotice("");
+    try {
+      await fn();
+      setNotice(ok);
+      await loadVans();
+      if (sel) await loadItems(sel);
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
+  const refillLines = (data?.items || []).filter((x: any) => Number(qty[x.part_catalog_id]) > 0).map((x: any) => ({ part_catalog_id: x.part_catalog_id, quantity: Number(qty[x.part_catalog_id]) }));
+  return (
+    <section className="card activity-card vankit-panel">
+      <div className="card-head">
+        <div>
+          <h2>Servicebiler (VanKit)</h2>
+          <p>Teknikerens lager i bilen. Sæt standardantal pr. vare, og genopfyld fra butikken – varerne står som undervejs, til teknikeren kvitterer under Overførsler.</p>
+        </div>
+      </div>
+      {!vans.length && <p className="scan-idle" style={{ padding: "0 25px 18px" }}>Ingen servicebiler endnu. Opret et lager af typen VanKit via “Nyt lager”.</p>}
+      <div className="vankit-list">
+        {vans.map((v) => (
+          <button key={v.id} className={sel === v.id ? "active" : ""} onClick={() => setSel(sel === v.id ? undefined : v.id)}>
+            <b>{v.name}</b>
+            <small>
+              {v.store_name || "Ingen butik"} · {v.assigned_user_name || "Ingen tekniker"}
+              {v.is_mine ? " (dig)" : ""}
+            </small>
+            <span>
+              {v.units} stk.{v.below_level ? ` · ${v.below_level} under standard` : ""}
+              {v.in_transit ? ` · ${v.in_transit} undervejs` : ""}
+            </span>
+          </button>
+        ))}
+      </div>
+      <Notice error={error} notice={notice} />
+      {van && (
+        <div className="vankit-detail">
+          <div className="form-grid">
+            <XField label="Tekniker">
+              <select
+                disabled={!canManage}
+                value={van.assigned_user_id || ""}
+                onChange={(e) => act(() => api(`/vankits/${van.id}/assign`, { method: "PUT", body: JSON.stringify({ assigned_user_id: e.target.value || null }) }), "Teknikeren er tilknyttet servicebilen.")}
+              >
+                <option value="">Ingen tekniker</option>
+                {users.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </select>
+            </XField>
+            <XField label="Genopfyld fra lager">
+              <select value={from} onChange={(e) => setFrom(e.target.value)}>
+                <option value="">Vælg lager…</option>
+                {sources.map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.store_name} · {w.name}
+                  </option>
+                ))}
+              </select>
+            </XField>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Vare</th>
+                  <th>I bilen</th>
+                  <th>Standard</th>
+                  <th>Undervejs</th>
+                  <th>I butikken</th>
+                  <th>Genopfyld</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.items.map((x: any) => (
+                  <tr key={x.part_catalog_id} className={x.reorder_level > 0 && x.quantity < x.reorder_level ? "vankit-low" : ""}>
+                    <td>
+                      <b>{x.part_number}</b>
+                      <small>{x.description}</small>
+                    </td>
+                    <td>{x.quantity}</td>
+                    <td>
+                      {canManage ? (
+                        <input
+                          className="vankit-num"
+                          type="number"
+                          min={0}
+                          defaultValue={x.reorder_level}
+                          onBlur={(e) =>
+                            Number(e.target.value) !== Number(x.reorder_level) &&
+                            act(() => api(`/vankits/${van.id}/levels`, { method: "PUT", body: JSON.stringify({ part_catalog_id: x.part_catalog_id, reorder_level: Number(e.target.value) }) }), "Standardantal gemt.")
+                          }
+                        />
+                      ) : (
+                        x.reorder_level
+                      )}
+                    </td>
+                    <td>{x.in_transit || "—"}</td>
+                    <td>{x.store_available}</td>
+                    <td>
+                      <input className="vankit-num" type="number" min={0} value={qty[x.part_catalog_id] ?? 0} onChange={(e) => setQty({ ...qty, [x.part_catalog_id]: Number(e.target.value) })} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {!data.items.length && <p className="scan-idle" style={{ padding: "0 25px" }}>Bilen har ingen varer eller standardantal endnu.</p>}
+          </div>
+          <div className="vankit-actions">
+            {canManage && (
+              <span className="vankit-add">
+                <select value={addPart} onChange={(e) => setAddPart(e.target.value)}>
+                  <option value="">Tilføj vare til standardlisten…</option>
+                  {parts
+                    .filter((p) => !data.items.some((x: any) => x.part_catalog_id === p.id))
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.part_number} · {p.description}
+                      </option>
+                    ))}
+                </select>
+                <XButton
+                  kind="secondary"
+                  disabled={!addPart}
+                  onClick={() =>
+                    act(async () => {
+                      await api(`/vankits/${van.id}/levels`, { method: "PUT", body: JSON.stringify({ part_catalog_id: Number(addPart), reorder_level: 1 }) });
+                      setAddPart("");
+                    }, "Varen er tilføjet med standardantal 1.")
+                  }
+                >
+                  Tilføj
+                </XButton>
+              </span>
+            )}
+            <XButton
+              disabled={!from || !refillLines.length}
+              onClick={() =>
+                act(
+                  () => api(`/vankits/${van.id}/refill`, { method: "POST", body: JSON.stringify({ from_warehouse_id: Number(from), lines: refillLines }) }),
+                  `${refillLines.length} vare(r) er sendt til ${van.name} og står som undervejs.`,
+                )
+              }
+            >
+              Send genopfyldning ({refillLines.reduce((t: number, l: any) => t + l.quantity, 0)} stk.)
+            </XButton>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}

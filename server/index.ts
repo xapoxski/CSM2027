@@ -22,7 +22,7 @@ import {
   requirePermission,
 } from "./auth.js";
 import { registerPosRoutes } from "./pos.js";
-import { company, companyAddressLines, companyBankLine, companyLogoBuffer, initExtensions, registerExtensionRoutes } from "./extensions.js";
+import { company, companyAddressLines, companyBankLine, companyLogoBuffer, initExtensions, registerExtensionRoutes, sendStockRequest } from "./extensions.js";
 import { consumeReservedActivityParts } from "./inventory.js";
 import {
   ensureRepairMatrixAssets,
@@ -236,7 +236,8 @@ const canOperateWarehouse = (
   !!user &&
   (user.role === "admin" ||
     !user.warehouse_locked ||
-    Number(user.default_warehouse_id) === Number(warehouseId));
+    Number(user.default_warehouse_id) === Number(warehouseId) ||
+    (user.vankit_ids || []).map(Number).includes(Number(warehouseId)));
 const integrationKey = crypto
   .createHash("sha256")
   .update(process.env.SESSION_SECRET || "development-secret")
@@ -5630,12 +5631,13 @@ app.post(
 );
 app.get("/api/stock-requests", requireAuth, async (req, res) => {
   const r = await query(
-    "SELECT sr.*,p.part_number,p.description,fw.name from_warehouse_name,tw.name to_warehouse_name,fs.name from_store_name,ts.name to_store_name,ru.name requested_by_name,du.name decided_by_name FROM stock_requests sr JOIN part_catalog p ON p.id=sr.part_catalog_id JOIN warehouses fw ON fw.id=sr.from_warehouse_id JOIN warehouses tw ON tw.id=sr.to_warehouse_id LEFT JOIN stores fs ON fs.id=fw.store_id LEFT JOIN stores ts ON ts.id=tw.store_id JOIN users ru ON ru.id=sr.requested_by LEFT JOIN users du ON du.id=sr.decided_by WHERE ($1 OR NOT $2 OR sr.requested_by=$3 OR sr.from_warehouse_id=$4 OR sr.to_warehouse_id=$4) ORDER BY CASE sr.status WHEN 'Afventer' THEN 0 ELSE 1 END,sr.created_at DESC",
+    "SELECT sr.*,p.part_number,p.description,fw.name from_warehouse_name,tw.name to_warehouse_name,fs.name from_store_name,ts.name to_store_name,ru.name requested_by_name,du.name decided_by_name FROM stock_requests sr JOIN part_catalog p ON p.id=sr.part_catalog_id JOIN warehouses fw ON fw.id=sr.from_warehouse_id JOIN warehouses tw ON tw.id=sr.to_warehouse_id LEFT JOIN stores fs ON fs.id=fw.store_id LEFT JOIN stores ts ON ts.id=tw.store_id JOIN users ru ON ru.id=sr.requested_by LEFT JOIN users du ON du.id=sr.decided_by WHERE ($1 OR NOT $2 OR sr.requested_by=$3 OR sr.from_warehouse_id=$4 OR sr.to_warehouse_id=$4 OR sr.to_warehouse_id=ANY($5::int[]) OR sr.from_warehouse_id=ANY($5::int[])) ORDER BY CASE sr.status WHEN 'Afventer' THEN 0 ELSE 1 END,sr.created_at DESC",
     [
       req.user!.role === "admin",
       req.user!.warehouse_locked,
       req.user!.id,
       req.user!.default_warehouse_id || 0,
+      (req.user!.vankit_ids || []).map(Number),
     ],
   );
   res.json(
@@ -5703,35 +5705,6 @@ app.post("/api/stock-requests", requireAuth, async (req, res) => {
     client.release();
   }
 });
-// Overførsel mellem lagre/butikker i to trin: Afsendt (undervejs) -> Modtaget
-async function sendStockRequest(client: any, request: any, userId: number, carrierRef: string | null) {
-  const tracking = await client.query("SELECT tracking_mode FROM part_catalog WHERE id=$1", [request.part_catalog_id]);
-  if (tracking.rows[0]?.tracking_mode && tracking.rows[0].tracking_mode !== "Ingen")
-    throw new Error("Sporbare varer (IMEI/serienr.) flyttes via lageroptælling eller leverandørmodtagelse, så enhedshistorikken bevares");
-  const stock = await client.query(
-    "SELECT quantity-reserved_quantity available FROM warehouse_stock WHERE warehouse_id=$1 AND part_catalog_id=$2 FOR UPDATE",
-    [request.from_warehouse_id, request.part_catalog_id],
-  );
-  if (!stock.rowCount || Number(stock.rows[0].available) < Number(request.quantity))
-    throw new Error("Der er ikke længere nok varer på det afgivende lager");
-  await client.query(
-    "UPDATE warehouse_stock SET quantity=quantity-$1,updated_at=now() WHERE warehouse_id=$2 AND part_catalog_id=$3",
-    [request.quantity, request.from_warehouse_id, request.part_catalog_id],
-  );
-  const to = (await client.query("SELECT name FROM warehouses WHERE id=$1", [request.to_warehouse_id])).rows[0];
-  await client.query(
-    "INSERT INTO inventory_transactions(part_catalog_id,from_warehouse_id,transaction_type,quantity,reason_code,reference,note,created_by) VALUES($1,$2,'overførsel',$3,$4,$5,$6,$7)",
-    [request.part_catalog_id, request.from_warehouse_id, request.quantity, `Afsendt – undervejs til ${to?.name || "andet lager"}`, request.request_number, request.note, userId],
-  );
-  await client.query(
-    "UPDATE part_catalog SET stock_quantity=(SELECT COALESCE(sum(quantity),0) FROM warehouse_stock WHERE part_catalog_id=$1),updated_at=now() WHERE id=$1",
-    [request.part_catalog_id],
-  );
-  await client.query(
-    "UPDATE stock_requests SET status='Afsendt',decided_by=COALESCE(decided_by,$1),decided_at=COALESCE(decided_at,now()),shipped_by=$1,shipped_at=now(),carrier_reference=$2,updated_at=now() WHERE id=$3",
-    [userId, carrierRef, request.id],
-  );
-}
 app.post("/api/stock-requests/:id/action", requireAuth, async (req, res) => {
   const action = String(req.body.action || "");
   if (!["approve", "send", "reject", "receive", "cancel"].includes(action))
@@ -7217,7 +7190,7 @@ app.patch("/api/users/:id", requireAuth, async (req, res) => {
   res.json(r.rows[0]);
 });
 
-registerExtensionRoutes(app, { pdfBuffer, pdfTitle });
+registerExtensionRoutes(app, { pdfBuffer, pdfTitle, canOperateWarehouse });
 registerPosRoutes(app);
 app.use(express.static(path.join(process.cwd(), "dist")));
 app.use((_req, res) =>

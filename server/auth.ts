@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import { query } from "./db.js";
 
-declare global { namespace Express { interface Request { user?: { id: number; name: string; email: string; role: string; store_id?:number; default_warehouse_id?:number; warehouse_locked:boolean; permissions:string[] } } } }
+declare global { namespace Express { interface Request { user?: { id: number; name: string; email: string; role: string; store_id?:number; default_warehouse_id?:number; warehouse_locked:boolean; permissions:string[]; vankit_ids?:number[] } } } }
 const secret = process.env.SESSION_SECRET || "development-secret";
 const digest = (token: string) => crypto.createHmac("sha256", secret).update(token).digest("hex");
 
@@ -15,7 +15,7 @@ export async function requireAuth(req: Request, res: Response, next: NextFunctio
   try {
     const token = req.cookies?.sp_session;
     if (!token) return res.status(401).json({ error: "Ikke logget ind" });
-    const result = await query("SELECT u.id,u.name,u.email,u.role,u.store_id,u.default_warehouse_id,u.warehouse_locked,COALESCE((SELECT array_agg(up.permission) FROM user_permissions up WHERE up.user_id=u.id AND up.allowed),'{}') permissions FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active", [digest(token)]);
+    const result = await query("SELECT u.id,u.name,u.email,u.role,u.store_id,u.default_warehouse_id,u.warehouse_locked,COALESCE((SELECT array_agg(up.permission) FROM user_permissions up WHERE up.user_id=u.id AND up.allowed),'{}') permissions,COALESCE((SELECT array_agg(w.id) FROM warehouses w WHERE w.assigned_user_id=u.id AND w.active),'{}') vankit_ids FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now() AND u.active", [digest(token)]);
     if (!result.rowCount) return res.status(401).json({ error: "Sessionen er udløbet" });
     req.user = result.rows[0]; next();
   } catch (error) { next(error); }

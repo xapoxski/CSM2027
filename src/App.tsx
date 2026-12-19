@@ -51,7 +51,7 @@ import {
 import { api, date, money } from "./api";
 import type { Activity, Lookups, User } from "./types";
 import PosPage from "./PosPage";
-import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, TroubleshootingPanel, TroubleshootingSettings, BulletinBoard, BulletinSettings, companyNameSync } from "./Extensions";
+import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, TroubleshootingPanel, TroubleshootingSettings, BulletinBoard, BulletinSettings, VanKitPanel, companyNameSync } from "./Extensions";
 import { PartnerPortalPage, PublicIntakePage, PublicPhotoUploadPage, PublicQuoteResponsePage } from "./ExternalPortals";
 
 type Page =
@@ -6381,6 +6381,7 @@ function WarehousesPage({
           />
         )}
       </section>
+      <VanKitPanel canManage={allowed(user, "inventory.manage")} />
       {creating && (
         <WarehouseDialog
           stores={stores}
@@ -6699,7 +6700,11 @@ function WarehouseDialog({
       warehouse_type: "Lager",
       store_id: stores[0]?.id || "",
     }),
+    [techUsers, setTechUsers] = useState<any[]>([]),
     [error, setError] = useState("");
+  useEffect(() => {
+    api<any>("/lookups").then((l) => setTechUsers(l.users || [])).catch(() => {});
+  }, []);
   async function submit(e: FormEvent) {
     e.preventDefault();
     try {
@@ -6762,6 +6767,21 @@ function WarehouseDialog({
               <option>VanKit</option>
             </select>
           </Field>
+          {f.warehouse_type === "VanKit" && (
+            <Field label="Tekniker (servicebil)">
+              <select
+                value={f.assigned_user_id || ""}
+                onChange={(e) => setF({ ...f, assigned_user_id: e.target.value ? Number(e.target.value) : null })}
+              >
+                <option value="">Ingen tekniker endnu</option>
+                {techUsers.map((u: any) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          )}
           <Field label="Adresse" wide>
             <input
               value={f.address || ""}
