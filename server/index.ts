@@ -2044,6 +2044,14 @@ app.post("/api/activities/:id/communication-trigger",requireAuth,async(req,res)=
   res.json({sent:results.length,results,duplicate:results.length===0});
 });
 app.patch("/api/activities/:id", requireAuth, async (req, res) => {
+  // Beskyttelse mod samtidig redigering: afvis, hvis sagen er ændret siden klienten hentede den
+  if (req.body.expected_updated_at) {
+    const expected = Date.parse(String(req.body.expected_updated_at));
+    const cur = (await query("SELECT floor(extract(epoch FROM updated_at)*1000)::bigint ms,closed FROM activities WHERE id=$1", [Number(req.params.id) || 0])).rows[0];
+    if (!cur) return res.status(404).json({ error: "Aktiviteten findes ikke" });
+    if (Number.isFinite(expected) && Number(cur.ms) !== expected)
+      return res.status(409).json({ error: "Sagen er ændret af en anden, siden du åbnede den. Genindlæs sagen og indtast ændringerne igen." });
+  }
   const entries = Object.entries(req.body)
     .filter(
       ([k]) =>
@@ -3439,15 +3447,22 @@ app.get("/api/documents/:id/download", requireAuth, async (req, res) => {
 });
 app.delete("/api/documents/:id", requireAuth, async (req, res) => {
   const d = await query(
-    "DELETE FROM documents WHERE id=$1 RETURNING stored_name",
-    [Number(req.params.id)],
+    "DELETE FROM documents WHERE id=$1 RETURNING *",
+    [Number(req.params.id) || 0],
   );
-  if (d.rowCount)
+  if (d.rowCount) {
     fs.rm(
       path.join(uploadDir, d.rows[0].stored_name),
       { force: true },
       () => {},
     );
+    const doc = d.rows[0];
+    if (doc.activity_id)
+      await query(
+        "INSERT INTO activity_events(activity_id,type,title,body,metadata,created_by) VALUES($1,'document',$2,$3,$4,$5)",
+        [doc.activity_id, `Dokument slettet · ${doc.original_name || doc.stored_name}`, null, JSON.stringify({ document_id: doc.id, size: doc.size_bytes ?? doc.size ?? null }), req.user!.id],
+      );
+  }
   res.status(204).end();
 });
 app.get("/api/customers", requireAuth, async (req, res) => {

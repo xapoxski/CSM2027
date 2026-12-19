@@ -160,6 +160,22 @@ export function registerExtensionRoutes(app: Express, helpers: PdfHelpers) {
     res.json(await refreshCompany());
   });
   registerLogisticsRoutes(app, helpers);
+
+  // Dubletadvarsel ved oprettelse: åbne sager og sager lukket inden for 90 dage med samme serienr./IMEI
+  app.get("/api/activities-serial-check", requireAuth, async (req, res) => {
+    const serial = String(req.query.serial || "").replace(/[\s-]/g, "").toUpperCase();
+    if (serial.length < 5) return res.json({ open: [], recent: [] });
+    const r = await query(
+      `SELECT a.id,a.status,a.closed,a.closed_at,a.created_at,a.vendor,a.product,a.close_code,
+              COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ukendt kunde') customer_name
+       FROM activities a LEFT JOIN customers c ON c.id=a.customer_id
+       WHERE upper(regexp_replace(COALESCE(a.serial_number,''),'[\\s-]','','g'))=$1
+         AND (NOT a.closed OR a.closed_at > now() - interval '90 days')
+       ORDER BY a.closed, a.created_at DESC LIMIT 20`,
+      [serial],
+    );
+    res.json({ open: r.rows.filter((x: any) => !x.closed), recent: r.rows.filter((x: any) => x.closed) });
+  });
 }
 
 

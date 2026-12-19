@@ -93,3 +93,7 @@
 .logistics-search{display:flex;gap:10px;padding:0 25px 18px}
 .logistics-search input{flex:1;font-size:16px;padding:11px 14px}
 .transfer-hint{grid-column:1/-1;margin:0;color:#475569;font-size:13px;background:#f1f5f9;border-radius:10px;padding:10px 12px}
+.duplicate-warning{display:flex!important;flex-direction:column;gap:4px;background:#fffbeb;border:1px solid #fcd34d;border-radius:12px;padding:12px 14px;color:#78350f}
+.duplicate-warning.open{background:#fef2f2;border-color:#fca5a5;color:#7f1d1d}
+.duplicate-warning a{color:inherit;font-weight:600;font-size:13px}
+.duplicate-warning small{color:inherit;opacity:.85}

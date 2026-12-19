@@ -546,3 +546,33 @@ export function LogisticsPage({ openActivity }: { openActivity: (id: number) => 
     </>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Dubletadvarsel ved oprettelse
+// ---------------------------------------------------------------------------
+export function SerialDuplicateWarning({ serial }: { serial: string }) {
+  const [hits, setHits] = useState<{ open: any[]; recent: any[] }>({ open: [], recent: [] });
+  useEffect(() => {
+    const clean = serial.replace(/[\s-]/g, "");
+    if (clean.length < 5) return setHits({ open: [], recent: [] });
+    const t = setTimeout(() => {
+      api<any>(`/activities-serial-check?serial=${encodeURIComponent(clean)}`)
+        .then(setHits)
+        .catch(() => {});
+    }, 400);
+    return () => clearTimeout(t);
+  }, [serial]);
+  if (!hits.open.length && !hits.recent.length) return null;
+  const link = (x: any) => (
+    <a key={x.id} href={`/sag/${x.id}`} target="_blank" rel="noreferrer">
+      #{x.id} · {x.customer_name} · {[x.vendor, x.product].filter(Boolean).join(" ")} · {x.closed ? `lukket ${new Date(x.closed_at).toLocaleDateString("da-DK")}${x.close_code ? ` (${x.close_code})` : ""}` : x.status}
+    </a>
+  );
+  return (
+    <div className={`field wide duplicate-warning ${hits.open.length ? "open" : ""}`}>
+      <b>{hits.open.length ? `Der findes allerede ${hits.open.length} åben sag(er) på dette serienr./IMEI` : "Enheden har været inde inden for de seneste 90 dage"}</b>
+      <small>{hits.open.length ? "Overvej at genbruge den åbne sag i stedet for at oprette en ny." : "Tjek om der er tale om en reklamation på en tidligere reparation."}</small>
+      {[...hits.open, ...hits.recent].map(link)}
+    </div>
+  );
+}

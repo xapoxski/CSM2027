@@ -51,7 +51,7 @@ import {
 import { api, date, money } from "./api";
 import type { Activity, Lookups, User } from "./types";
 import PosPage from "./PosPage";
-import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, companyNameSync } from "./Extensions";
+import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, companyNameSync } from "./Extensions";
 import { PartnerPortalPage, PublicIntakePage, PublicPhotoUploadPage, PublicQuoteResponsePage } from "./ExternalPortals";
 
 type Page =
@@ -2179,6 +2179,7 @@ function NewActivityModern({
                   }))
                 }
               />
+              <SerialDuplicateWarning serial={form.serial_number || ""} />
               <Field label="Konfiguration">
                 <input
                   value={form.configuration || ""}
@@ -2839,6 +2840,7 @@ function ActivityDetail({
     [tab, setTab] = useState("Overblik"),
     [editing, setEditing] = useState(false),
     [form, setForm] = useState<any>({}),
+    [saveError, setSaveError] = useState(""),
     [showStatus, setShowStatus] = useState(false);
   const load = () =>
     api<Activity>(`/activities/${id}`).then((x) => {
@@ -2870,12 +2872,17 @@ function ActivityDetail({
     const payload = keys
       ? Object.fromEntries(keys.map((key) => [key, form[key]]))
       : form;
-    await api(`/activities/${id}`, {
-      method: "PATCH",
-      body: JSON.stringify(payload),
-    });
-    setEditing(false);
-    load();
+    setSaveError("");
+    try {
+      await api(`/activities/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ ...payload, expected_updated_at: a?.updated_at }),
+      });
+      setEditing(false);
+      load();
+    } catch (e: any) {
+      setSaveError(e.message);
+    }
   }
   const section = activitySections[tab],
     visibleSection =
@@ -2960,6 +2967,17 @@ function ActivityDetail({
             ))}
         </nav>
         <div className="drawer-body">
+          {saveError && (
+            <div className="error">
+              <CircleAlert />
+              {saveError}
+              {/ændret af en anden/.test(saveError) && (
+                <Button kind="ghost" onClick={() => { setSaveError(""); setEditing(false); load(); }}>
+                  Genindlæs sagen
+                </Button>
+              )}
+            </div>
+          )}
           {tab === "Overblik" && <Overview a={a} />}{" "}
           {visibleSection && (
             <ActivitySection
