@@ -384,7 +384,7 @@ function Sidebar({
       </nav>
       <div className="system-credit">
         <span>Rettigheder og udvikling af system</span>
-        <b>Winther-IT og ChatGPT</b>
+        <b>Winther-IT</b>
       </div>
       <div className="sidebar-foot">
         <button className="profile">
