@@ -50,6 +50,7 @@ import {
 import { api, date, money } from "./api";
 import type { Activity, Lookups, User } from "./types";
 import PosPage from "./PosPage";
+import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, companyNameSync } from "./Extensions";
 import { PartnerPortalPage, PublicIntakePage, PublicPhotoUploadPage, PublicQuoteResponsePage } from "./ExternalPortals";
 
 type Page =
@@ -274,11 +275,11 @@ function Login({ onLogin }: { onLogin: (u: User) => void }) {
       <section className="login-panel">
         <form onSubmit={submit} className="login-card">
           <div className="mobile-logo">
-            <Wrench /> FixPhone CSM
+            <CompanyMark><Wrench /></CompanyMark> <CompanyName /> CSM
           </div>
           <span className="kicker">VELKOMMEN TILBAGE</span>
           <h2>Log ind på CSM</h2>
-          <p>Brug din FixPhone-konto for at fortsætte.</p>
+          <p>Brug din <CompanyName />-konto for at fortsætte.</p>
           <Field label="Brugernavn eller e-mail">
             <input
               value={login}
@@ -345,10 +346,10 @@ function Sidebar({
     <aside className={`sidebar ${collapsed ? "collapsed" : ""}`}>
       <div className="logo">
         <span>
-          <Wrench />
+          <CompanyMark><Wrench /></CompanyMark>
         </span>
         <strong>
-          FixPhone CSM<small>Service &amp; reparation</small>
+          <CompanyName /> CSM<small><CompanySlogan /></small>
         </strong>
       </div>
       <nav>
@@ -643,7 +644,7 @@ function StoreStatusOverview({ stores }: { stores: any[] }) {
         ))}
       </div>
       <footer>
-        <span>Alle FixPhone-butikker</span>
+        <span>Alle <CompanyName />-butikker</span>
         <b>{total} åbne sager</b>
       </footer>
     </section>
@@ -698,9 +699,9 @@ function Dashboard({
     <>
       <div className="page-head">
         <div>
-          <span className="kicker">TIRSDAG · DRIFTSOVERBLIK</span>
+          <span className="kicker">{new Date().toLocaleDateString("da-DK", { weekday: "long" }).toUpperCase()} · DRIFTSOVERBLIK</span>
           <h1>God arbejdslyst 👋</h1>
-          <p>Her er det vigtigste fra FixPhone CSM lige nu.</p>
+          <p>Her er det vigtigste fra <CompanyName /> CSM lige nu.</p>
         </div>
         <Button onClick={newActivity}>
           <Plus />
@@ -2849,7 +2850,7 @@ function ActivityDetail({
     if (!a) return;
     const previousTitle = document.title;
     const customer = a.customer_name_snapshot || a.customer_name || "Ukendt kunde";
-    document.title = `Sag #${a.id} · ${customer} · FixPhone CSM`;
+    document.title = `Sag #${a.id} · ${customer} · ${companyNameSync()} CSM`;
     return () => {
       document.title = previousTitle;
     };
@@ -3035,7 +3036,7 @@ function ActivityLinks({ a }: { a: Activity }) {
   }
   return <section className="case-links-grid">
     <article className="info-card">
-      <div className="card-head"><div><h2>Pakkesporing</h2><p>Udgående pakker, som er registreret afsendt fra FixPhone.</p></div><Package /></div>
+      <div className="card-head"><div><h2>Pakkesporing</h2><p>Udgående pakker, som er registreret afsendt fra <CompanyName />.</p></div><Package /></div>
       {outgoing.length ? <div className="tracking-links">{outgoing.map((shipment) => <div key={shipment.id}><span><b>{shipment.carrier || "Transportør"}</b><small>{shipment.shipment_number} · {shipment.status}</small></span><code>{shipment.tracking_number}</code><a className="button secondary" href={carrierUrl(shipment.carrier)} target="_blank" rel="noreferrer"><ExternalLink /> Spor pakke</a></div>)}</div> : <Empty icon={Package} title="Ingen udgående tracking" text="Tracking vises her, når en udgående forsendelse er markeret som afsendt." />}
     </article>
     <article className="info-card copy-case-card">
@@ -12373,6 +12374,7 @@ function SettingsPage({ user }: { user: User }) {
           </Button>
         )}
       </div>
+      {canManageSettings && <CompanySettings />}
       <PrinterSettings />
       {canManageUsers &&
         (error ? (
@@ -12747,7 +12749,7 @@ function InternalApp() {
     return (
       <div className="splash">
         <Wrench />
-        FixPhone CSM
+        <CompanyName /> CSM
       </div>
     );
   if (!user) return <Login onLogin={setUser} />;

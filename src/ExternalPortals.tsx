@@ -14,6 +14,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { api, date, money } from "./api";
+import { CompanyMark, CompanyName } from "./Extensions";
 
 const payments = ["Kundebetalt", "Garanti/Reklamation"];
 const deliveries = [
@@ -497,7 +498,7 @@ export function PublicIntakePage() {
             <Wrench />
           </span>
           <b>
-            FixPhone<small>Service & reparation</small>
+            <CompanyName /><small>Service & reparation</small>
           </b>
         </a>
         <nav>
@@ -612,7 +613,7 @@ export function PublicIntakePage() {
           </article>
         )}
       </section>
-      <footer>FixPhone · Online serviceindskrivning</footer>
+      <footer><CompanyName /> · Online serviceindskrivning</footer>
     </main>
   );
 }
@@ -703,10 +704,10 @@ export function PartnerPortalPage() {
         <section>
           <a href="/partner" className="external-logo">
             <span>
-              <Wrench />
+              <CompanyMark><Wrench /></CompanyMark>
             </span>
             <b>
-              FixPhone<small>Partnerportal</small>
+              <CompanyName /><small>Partnerportal</small>
             </b>
           </a>
           <span className="kicker">SIKKER PARTNERADGANG</span>
@@ -744,7 +745,7 @@ export function PartnerPortalPage() {
             <Wrench />
           </span>
           <b>
-            FixPhone<small>Partnerportal</small>
+            <CompanyName /><small>Partnerportal</small>
           </b>
         </a>
         <div className="partner-user">
@@ -1075,7 +1076,7 @@ export function PartnerPortalPage() {
           </article>
         </div>
       )}
-      <footer>FixPhone Partnerportal · {partner.name}</footer>
+      <footer><CompanyName /> Partnerportal · {partner.name}</footer>
     </main>
   );
 }
@@ -1114,7 +1115,7 @@ export function PublicPhotoUploadPage({ token }: { token: string }) {
       <header>
         <a href="/indskrivning" className="external-logo">
           <span><Wrench /></span>
-          <b>FixPhone<small>Sikker fotoportal</small></b>
+          <b><CompanyName /><small>Sikker fotoportal</small></b>
         </a>
         <ShieldCheck />
       </header>
@@ -1231,7 +1232,7 @@ export function PublicQuoteResponsePage({ token }: { token: string }) {
             <Wrench />
           </span>
           <b>
-            FixPhone<small>Service & reparation</small>
+            <CompanyName /><small>Service & reparation</small>
           </b>
         </a>
         <ShieldCheck />
@@ -1330,13 +1331,13 @@ export function PublicQuoteResponsePage({ token }: { token: string }) {
               <Check />
               <div>
                 <b>Dit svar er registreret: {quote.status}</b>
-                <p>FixPhone kan nu fortsætte behandlingen af sagen.</p>
+                <p><CompanyName /> kan nu fortsætte behandlingen af sagen.</p>
               </div>
             </div>
           ) : quote.expired ? (
             <div className="external-error">
               <CircleAlert />
-              Svarfristen er udløbet. Kontakt FixPhone for et nyt prisoverslag.
+              Svarfristen er udløbet. Kontakt <CompanyName /> for et nyt prisoverslag.
             </div>
           ) : (
             <>

@@ -22,6 +22,7 @@ import {
   requirePermission,
 } from "./auth.js";
 import { registerPosRoutes } from "./pos.js";
+import { company, companyAddressLines, companyBankLine, companyLogoBuffer, initExtensions, registerExtensionRoutes } from "./extensions.js";
 import { consumeReservedActivityParts } from "./inventory.js";
 import {
   ensureRepairMatrixAssets,
@@ -445,7 +446,7 @@ async function sendConfiguredMail(to: string, subject: string, body: string) {
   const { settings, transport } = await configuredMailTransport();
   await transport.sendMail({
     from: {
-      name: settings.from_name || "FixPhone",
+      name: settings.from_name || company().company_name,
       address: settings.from_email,
     },
     replyTo: settings.reply_to || undefined,
@@ -461,7 +462,7 @@ async function dispatchAutomaticMessages(activityId:number, triggerEvent:string,
   const activity=(await query("SELECT a.*,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Kunde') customer_name,COALESCE(NULLIF(a.customer_email,''),c.email) contact_email,COALESCE(NULLIF(a.customer_phone,''),c.phone) contact_phone,COALESCE(s.name,'FixPhone') store_name FROM activities a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN stores s ON s.id=COALESCE(a.store_id,a.intake_store_id) WHERE a.id=$1",[activityId])).rows[0];
   if(!activity||!activity.notifications_enabled) return [];
   const templates=(await query("SELECT * FROM communication_templates WHERE active ORDER BY id")).rows.filter((t:any)=>String(t.trigger_events).split(',').map((x:string)=>x.trim()).includes(triggerEvent)&&((String(t.source_types).split(',').map((x:string)=>x.trim()).includes('Alle'))||String(t.source_types).split(',').map((x:string)=>x.trim()).includes(activity.intake_source)));
-  const values={kunde:String(activity.customer_name||"kunde"),produkt:String([activity.vendor,activity.product].filter(Boolean).join(" ")||"enhed"),sagsnr:String(activity.id),status:String(activity.status||""),butik:String(activity.store_name||"FixPhone"),serienummer:String(activity.serial_number||""),tracking:String(activity.carrier_reference||"")};
+  const values={kunde:String(activity.customer_name||"kunde"),produkt:String([activity.vendor,activity.product].filter(Boolean).join(" ")||"enhed"),sagsnr:String(activity.id),status:String(activity.status||""),butik:String(activity.store_name||company().company_name),serienummer:String(activity.serial_number||""),tracking:String(activity.carrier_reference||"")};
   const results:any[]=[];
   for(const t of templates){
     const channel=t.channel==="SMS"?"SMS":"E-mail";
@@ -494,10 +495,26 @@ async function pdfBuffer(build: (doc: PDFKit.PDFDocument) => void) {
   });
 }
 function pdfTitle(doc: PDFKit.PDFDocument, title: string, subtitle: string) {
+  const c = company(), logo = companyLogoBuffer(), top = doc.y;
+  let textLeft = 48;
+  if (logo) {
+    try {
+      doc.image(logo, 48, top, { fit: [120, 40] });
+      textLeft = 48;
+      doc.y = top + 44;
+    } catch {
+      doc.y = top;
+    }
+  }
+  const address = companyAddressLines();
+  if (address.length)
+    doc.font("Helvetica").fillColor("#607086").fontSize(7.5).text(address.join("\n"), 347, top, { width: 200, align: "right" });
+  doc.y = Math.max(doc.y, logo ? top + 44 : top);
   doc
+    .font("Helvetica")
     .fillColor("#102a43")
     .fontSize(22)
-    .text("FixPhone")
+    .text(c.company_name, textLeft, logo ? doc.y : top, { width: 290 })
     .fontSize(15)
     .text(title)
     .moveDown(0.2)
@@ -506,10 +523,11 @@ function pdfTitle(doc: PDFKit.PDFDocument, title: string, subtitle: string) {
     .text(subtitle)
     .moveDown(1)
     .strokeColor("#dce3ea")
-    .moveTo(48, doc.y)
-    .lineTo(547, doc.y)
+    .moveTo(48, Math.max(doc.y, top + address.length * 9 + 6))
+    .lineTo(547, Math.max(doc.y, top + address.length * 9 + 6))
     .stroke()
     .moveDown(1);
+  doc.x = 48;
 }
 function pdfRow(doc: PDFKit.PDFDocument, label: string, value: any) {
   const top = doc.y,
@@ -890,7 +908,7 @@ async function buildServiceReport(
         .fontSize(7)
         .fillColor(muted)
         .text(
-          `FixPhone  |  Ordre #${a.id}  |  Side ${i - pages.start + 1} af ${pages.count}`,
+          `${company().company_name}  |  Ordre #${a.id}  |  Side ${i - pages.start + 1} af ${pages.count}`,
           left,
           810,
           { width, align: "center", lineBreak: false },
@@ -4198,8 +4216,8 @@ app.post(
           req.user!.id,
           active.rows[0]?.id || null,
           b.quote_id || null,
-          b.due_date || null,
-          b.payment_terms || "14 dage netto",
+          b.due_date || new Date(Date.now() + company().payment_terms_days * 86400000).toISOString().slice(0, 10),
+          b.payment_terms || `${company().payment_terms_days} dage netto`,
           activity.bill_name,
           activity.bill_street,
           activity.bill_postal,
@@ -5784,7 +5802,7 @@ async function createGlsShipmentLabel(shipmentId: number, userId?: number) {
     Parcels: Array.from({ length: parcelCount }, (_, index) => ({
       Weight: Number((totalWeight / parcelCount).toFixed(3)),
       Reference: `${shipment.shipment_number}-${index + 1}`,
-      Comment: `FixPhone sag #${shipment.activity_number}`,
+      Comment: `${company().company_name} sag #${shipment.activity_number}`,
       Cashservice: 0,
       AddOnLiabilityService: 0,
       WeightCategory: null,
@@ -6397,14 +6415,14 @@ app.get("/api/printer-settings/test/:kind", requireAuth, async (req, res) => {
         padding: 0,
       }),
       image = `data:image/png;base64,${barcode.toString("base64")}`;
-    body = `<section class="sheet" style="padding:2.2mm;display:flex;flex-direction:column;justify-content:space-between"><b style="font-size:4mm">FixPhone · TEST</b><img src="${image}" style="width:100%;height:9mm;object-fit:contain"><small style="font-size:2.5mm">Labelprinter · ${escapeHtml(now)}</small></section>`;
+    body = `<section class="sheet" style="padding:2.2mm;display:flex;flex-direction:column;justify-content:space-between"><b style="font-size:4mm">${escapeHtml(company().company_name)} · TEST</b><img src="${image}" style="width:100%;height:9mm;object-fit:contain"><small style="font-size:2.5mm">Labelprinter · ${escapeHtml(now)}</small></section>`;
   } else if (kind === "receipt") {
     profile = settings.receipt_printer_name;
     pageSize = `${Number(settings.receipt_width_mm)}mm auto`;
-    body = `<section class="sheet" style="padding:5mm 3mm;min-height:100mm;text-align:center"><b style="font-size:5mm">FixPhone</b><p>TEST AF BONPRINTER</p><hr><p style="text-align:left">Printerprofil: ${escapeHtml(settings.receipt_printer_name || "Ikke navngivet")}<br>Tidspunkt: ${escapeHtml(now)}</p><hr><b>Udskrivning fungerer</b></section>`;
+    body = `<section class="sheet" style="padding:5mm 3mm;min-height:100mm;text-align:center"><b style="font-size:5mm">${escapeHtml(company().company_name)}</b><p>TEST AF BONPRINTER</p><hr><p style="text-align:left">Printerprofil: ${escapeHtml(settings.receipt_printer_name || "Ikke navngivet")}<br>Tidspunkt: ${escapeHtml(now)}</p><hr><b>Udskrivning fungerer</b></section>`;
   } else {
     pageSize = `${escapeHtml(settings.document_paper_size)} ${escapeHtml(settings.document_orientation)}`;
-    body = `<section class="sheet" style="padding:22mm"><h1>FixPhone - testside</h1><p>Almindelig printer: <b>${escapeHtml(settings.document_printer_name || "Ikke navngivet")}</b></p><p>${escapeHtml(now)}</p><hr><p>Hvis hele siden vises korrekt, er dokumentprinterens profil klar.</p></section>`;
+    body = `<section class="sheet" style="padding:22mm"><h1>${escapeHtml(company().company_name)} - testside</h1><p>Almindelig printer: <b>${escapeHtml(settings.document_printer_name || "Ikke navngivet")}</b></p><p>${escapeHtml(now)}</p><hr><p>Hvis hele siden vises korrekt, er dokumentprinterens profil klar.</p></section>`;
   }
   res.type("html").send(printableHtml("Printertest", pageSize, body, profile));
 });
@@ -6571,8 +6589,9 @@ app.get(
       doc.rect(0, 0, pageWidth, 128).fill(navy);
       doc.rect(0, 122, pageWidth, 6).fill(lime);
       doc.roundedRect(48, 31, 46, 46, 12).fill(lime);
-      doc.font("Helvetica-Bold").fillColor(navy).fontSize(17).text("FP", 58, 44, { width: 27, align: "center" });
-      doc.fillColor("#ffffff").fontSize(21).text("FixPhone", 108, 31);
+      const initials = company().company_name.split(/\s+/).map((w: string) => w[0] || "").join("").slice(0, 2).toUpperCase() || "FP";
+      doc.font("Helvetica-Bold").fillColor(navy).fontSize(17).text(initials, 58, 44, { width: 27, align: "center" });
+      doc.fillColor("#ffffff").fontSize(21).text(company().company_name, 108, 31);
       doc.font("Helvetica").fillColor("#b9cbd9").fontSize(8).text("REPARATION · SERVICE · RÅDGIVNING", 108, 58, { characterSpacing: 1.2 });
       doc.font("Helvetica-Bold").fillColor("#ffffff").fontSize(25).text("Prisoverslag", 48, 88);
       doc.font("Helvetica").fillColor("#d8e4ec").fontSize(9).text(`#${q.id}  ·  Sag #${q.activity_id}`, 397, 96, { width: 150, align: "right" });
@@ -6651,7 +6670,7 @@ app.get(
       for (let page = pages.start; page < pages.start + pages.count; page++) {
         doc.switchToPage(page);
         doc.rect(0, 760, pageWidth, 82).fill("#f3f7f9");
-        doc.font("Helvetica-Bold").fillColor(navy).fontSize(8).text("FixPhone", 48, 778);
+        doc.font("Helvetica-Bold").fillColor(navy).fontSize(8).text(company().company_name, 48, 778);
         doc.font("Helvetica").fillColor(muted).fontSize(7.5).text(`Prisoverslag #${q.id}  ·  Side ${page - pages.start + 1} af ${pages.count}`, 330, 778, { width: 217, align: "right" });
       }
     });
@@ -6671,51 +6690,66 @@ async function invoicePdf(invoiceId: number, partnerAccountId: number | null = n
   const lines = (
     await query("SELECT * FROM invoice_lines WHERE invoice_id=$1 ORDER BY id", [i.id])
   ).rows;
+  const dkk = (v: any) => new Intl.NumberFormat("da-DK", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(v || 0)) + " kr.";
   const buffer = await pdfBuffer((doc) => {
-      pdfTitle(
-        doc,
-        i.invoice_type || "Faktura",
-        `${i.invoice_number} · aktivitet #${i.activity_id}`,
-      );
-      pdfRow(doc, "Faktureres til", i.bill_to_name);
-      pdfRow(
-        doc,
-        "Adresse",
-        [i.bill_to_street, i.bill_to_postal_code, i.bill_to_city]
-          .filter(Boolean)
-          .join(", "),
-      );
-      pdfRow(doc, "Betalingsbetingelser", i.payment_terms);
-      pdfRow(
-        doc,
-        "Forfald",
-        i.due_date ? new Date(i.due_date).toLocaleDateString("da-DK") : "—",
-      );
-      doc.moveDown();
-      for (const l of lines) {
-        doc
-          .fontSize(9)
-          .text(`${l.line_type} · ${l.description}`, 48, doc.y, {
-            continued: true,
-            width: 330,
-          })
-          .text(
-            `${l.quantity} × ${Number(l.unit_price).toFixed(2)} DKK`,
-            400,
-            doc.y,
-            { align: "right", width: 145 },
-          );
-        doc.moveDown(0.5);
-      }
-      doc
-        .moveDown()
-        .fontSize(11)
-        .fillColor("#102a43")
-        .text(`Subtotal: ${Number(i.subtotal).toFixed(2)} DKK`, {
-          align: "right",
-        })
-        .text(`Total: ${Number(i.total).toFixed(2)} DKK`, { align: "right" });
-    });
+    pdfTitle(
+      doc,
+      i.invoice_type || "Faktura",
+      `${i.invoice_number} · aktivitet #${i.activity_id}${i.invoiced_at ? " · fakturadato " + new Date(i.invoiced_at).toLocaleDateString("da-DK") : ""}`,
+    );
+    pdfRow(doc, "Faktureres til", i.bill_to_name);
+    pdfRow(doc, "Adresse", [i.bill_to_street, [i.bill_to_postal_code, i.bill_to_city].filter(Boolean).join(" ")].filter(Boolean).join(", ") || "—");
+    if (i.serial_number) pdfRow(doc, "Serie / IMEI", i.serial_number);
+    pdfRow(doc, "Betalingsbetingelser", i.payment_terms);
+    pdfRow(doc, "Forfald", i.due_date ? new Date(i.due_date).toLocaleDateString("da-DK") : "—");
+    doc.moveDown();
+    // Linjer i kolonner
+    const cols = [48, 330, 390, 470], widths = [278, 56, 76, 77];
+    const head = () => {
+      const y = doc.y;
+      doc.rect(48, y, 499, 18).fill("#eaf1f8");
+      ["Beskrivelse", "Antal", "Stykpris", "Beløb"].forEach((t, n) =>
+        doc.font("Helvetica-Bold").fillColor("#34506d").fontSize(7.5).text(t.toUpperCase(), cols[n] + 4, y + 5, { width: widths[n] - 8, align: n ? "right" : "left" }));
+      doc.y = y + 22;
+    };
+    head();
+    const vatGroups = new Map<number, number>();
+    for (const l of lines) {
+      const amount = Number(l.quantity) * Number(l.unit_price);
+      vatGroups.set(Number(l.vat_rate), (vatGroups.get(Number(l.vat_rate)) || 0) + amount);
+      const text = `${l.line_type} · ${l.description}`;
+      const h = Math.max(14, doc.heightOfString(text, { width: widths[0] - 8 }) + 4);
+      if (doc.y + h > 740) { doc.addPage(); head(); }
+      const y = doc.y;
+      doc.font("Helvetica").fillColor("#26384d").fontSize(8.5).text(text, cols[0] + 4, y, { width: widths[0] - 8 });
+      doc.text(String(Number(l.quantity)), cols[1] + 4, y, { width: widths[1] - 8, align: "right" });
+      doc.text(dkk(l.unit_price), cols[2] + 4, y, { width: widths[2] - 8, align: "right" });
+      doc.text(dkk(amount), cols[3] + 4, y, { width: widths[3] - 8, align: "right" });
+      doc.strokeColor("#e3e8ee").moveTo(48, y + h).lineTo(547, y + h).stroke();
+      doc.y = y + h + 4;
+    }
+    if (doc.y > 680) doc.addPage();
+    const sumRow = (label: string, value: string, bold = false) => {
+      const y = doc.y;
+      doc.font(bold ? "Helvetica-Bold" : "Helvetica").fillColor("#102a43").fontSize(bold ? 11 : 9).text(label, 330, y, { width: 136, align: "right" });
+      doc.text(value, 470, y, { width: 73, align: "right" });
+      doc.y = y + (bold ? 16 : 13);
+    };
+    doc.moveDown(0.5);
+    sumRow("Subtotal ekskl. moms", dkk(i.subtotal));
+    for (const [rate, base] of vatGroups) if (rate) sumRow(`Moms ${rate}% af ${dkk(base)}`, dkk((base * rate) / 100));
+    sumRow("Total inkl. moms", dkk(i.total), true);
+    if (i.note) { doc.moveDown().font("Helvetica").fontSize(8.5).fillColor("#26384d").text(i.note, 48, doc.y, { width: 499 }); }
+    // Betalingsoplysninger og fodtekst fra firmaoplysninger
+    const bank = companyBankLine(), footer = company().invoice_footer;
+    if (bank || footer) {
+      doc.moveDown(1.5);
+      if (bank && i.invoice_type !== "Kreditnota")
+        doc.font("Helvetica-Bold").fontSize(8.5).fillColor("#102a43").text("Betaling", 48, doc.y).font("Helvetica").fillColor("#26384d")
+          .text(`${bank}${i.due_date ? " · senest " + new Date(i.due_date).toLocaleDateString("da-DK") : ""} · angiv ${i.invoice_number}`, { width: 499 });
+      if (footer) doc.moveDown(0.6).font("Helvetica").fontSize(7.5).fillColor("#607086").text(footer, 48, doc.y, { width: 499 });
+    }
+  });
   return { invoice: i, buffer };
 }
 app.get(
@@ -7117,6 +7151,7 @@ app.patch("/api/users/:id", requireAuth, async (req, res) => {
   res.json(r.rows[0]);
 });
 
+registerExtensionRoutes(app);
 registerPosRoutes(app);
 app.use(express.static(path.join(process.cwd(), "dist")));
 app.use((_req, res) =>
@@ -7189,6 +7224,7 @@ async function processEconomicTransferQueue() {
 }
 
 initializeDatabase()
+  .then(() => initExtensions())
   .then(() => {
     app.listen(port, () =>
       console.log(`FixPhone CSM kører på http://localhost:${port}`),
