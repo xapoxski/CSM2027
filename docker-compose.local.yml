@@ -1,0 +1,46 @@
+# Lokal testserver på din egen PC (Docker Desktop)
+# Start:  docker compose -f docker-compose.local.yml up -d --build   ->  http://localhost:8090
+# Stop:   docker compose -f docker-compose.local.yml down             (data bevares)
+# Den almindelige docker-compose.yml er produktionsopsætningen til csm.winther-it.dk og bruges ikke her.
+name: csm2026-local
+
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgres://servicepartner:${DB_PASSWORD:-lokal_test_2026}@db:5432/servicepartner
+      SESSION_SECRET: ${SESSION_SECRET:-lokal-udvikling-skift-i-produktion}
+      COOKIE_SECURE: "false"              # http://localhost har ikke HTTPS
+      PUBLIC_BASE_URL: http://localhost:8090
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin1234}   # login: admin / Admin1234
+      UPLOAD_DIR: /app/data/uploads
+      CVR_API_URL: ${CVR_API_URL:-https://apicvr.dk/api/v1}
+      CVR_API_TOKEN: ${CVR_API_TOKEN:-}
+      IMEI_LOOKUP_URL: ${IMEI_LOOKUP_URL:-https://alpha.imeicheck.com/api/modelBrandName}
+      TZ: Europe/Copenhagen
+    ports:
+      - "8090:3000"
+    volumes:
+      - uploads:/app/data/uploads
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: servicepartner
+      POSTGRES_USER: servicepartner
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-lokal_test_2026}
+      TZ: Europe/Copenhagen
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U servicepartner -d servicepartner"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+volumes:
+  postgres_data:
+  uploads:

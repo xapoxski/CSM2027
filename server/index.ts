@@ -1359,7 +1359,7 @@ app.get("/api/partner/me", requirePartner, (req: any, res) =>
 );
 app.get("/api/partner/activities", requirePartner, async (req: any, res) => {
   const r = await query(
-    "SELECT a.id,a.public_reference,a.partner_reference,a.customer_reference,a.customer_name_snapshot,a.contact_name,a.vendor,a.product,a.serial_number,a.task,a.service_type,a.intake_delivery_method,a.status,a.eta_at,a.closed,a.created_at,a.updated_at,s.name intake_store_name FROM activities a LEFT JOIN stores s ON s.id=a.intake_store_id WHERE a.partner_account_id=$1 ORDER BY a.updated_at DESC LIMIT 500",
+    "SELECT a.id,a.public_reference,a.partner_reference,a.customer_reference,a.customer_name_snapshot,a.contact_name,a.vendor,a.product,a.serial_number,a.task,a.service_type,a.intake_delivery_method,a.status,a.eta_at,a.closed,a.created_at,a.updated_at,s.name intake_store_name,(SELECT count(*)::int FROM quotes q WHERE q.activity_id=a.id AND q.status='Sendt') open_quotes,(SELECT count(*)::int FROM invoices i WHERE i.activity_id=a.id AND i.status IN ('Faktureret','Krediteret')) invoice_count FROM activities a LEFT JOIN stores s ON s.id=a.intake_store_id WHERE a.partner_account_id=$1 ORDER BY a.updated_at DESC LIMIT 500",
     [req.partner.id],
   );
   res.json(r.rows);
@@ -1388,6 +1388,70 @@ app.post("/api/partner/activities", requirePartner, async (req: any, res) => {
     res.status(201).json({ ...created, ...photoLink });
   } catch (e: any) {
     res.status(400).json({ error: e.message });
+  }
+});
+
+// ---- Partnerportal: status, prisoverslag og fakturaer (kun partnerens egne sager) ----
+async function partnerQuotes(activityId: number) {
+  const quotes = (await query(
+    "SELECT id,title,text,status,valid_until,vat_rate,sent_at,responded_at,rejection_reason FROM quotes WHERE activity_id=$1 AND status IN ('Sendt','Accepteret','Afvist') ORDER BY id DESC",
+    [activityId],
+  )).rows;
+  for (const q of quotes) {
+    q.lines = (await query("SELECT line_type,description,quantity,unit_price,outcome_section FROM quote_lines WHERE quote_id=$1 ORDER BY id", [q.id])).rows;
+    const sum = (section: string) => q.lines.filter((l: any) => l.outcome_section === section).reduce((t: number, l: any) => t + Number(l.quantity) * Number(l.unit_price), 0);
+    const vat = 1 + Number(q.vat_rate) / 100;
+    q.accepted_total = Math.round(sum("accepted") * vat * 100) / 100;
+    q.rejected_total = Math.round(sum("rejected") * vat * 100) / 100;
+  }
+  return quotes;
+}
+const partnerInvoiceSelect = "SELECT i.id,i.invoice_number,i.invoice_type,i.activity_id,i.status,i.subtotal,i.total,i.due_date,i.payment_terms,COALESCE(i.invoiced_at,i.updated_at) invoiced_at FROM invoices i JOIN activities a ON a.id=i.activity_id WHERE a.partner_account_id=$1 AND i.status IN ('Faktureret','Krediteret')";
+const validId = (v: any) => { const n = Number(v); return Number.isInteger(n) && n > 0 && n < 2147483647 ? n : null; };
+app.get("/api/partner/activities/:id/details", requirePartner, async (req: any, res) => {
+  const id = validId(req.params.id);
+  if (!id) return res.status(404).json({ error: "Sagen findes ikke" });
+  const own = await query("SELECT id FROM activities WHERE id=$1 AND partner_account_id=$2", [id, req.partner.id]);
+  if (!own.rowCount) return res.status(404).json({ error: "Sagen findes ikke" });
+  const events = (await query(
+    "SELECT type,title,created_at FROM activity_events WHERE activity_id=$1 AND type IN ('created','status','shipment','quote') ORDER BY created_at DESC,id DESC",
+    [id],
+  )).rows;
+  const invoices = (await query(partnerInvoiceSelect + " AND a.id=$2 ORDER BY i.id DESC", [req.partner.id, id])).rows;
+  res.json({ events, quotes: await partnerQuotes(id), invoices });
+});
+app.get("/api/partner/invoices", requirePartner, async (req: any, res) => {
+  res.json((await query(partnerInvoiceSelect + " ORDER BY i.id DESC LIMIT 500", [req.partner.id])).rows);
+});
+app.get("/api/partner/invoices/:id/pdf", requirePartner, async (req: any, res) => {
+  const invoiceId = validId(req.params.id);
+  const out = invoiceId ? await invoicePdf(invoiceId, req.partner.id) : null;
+  if (!out) return res.status(404).json({ error: "Fakturaen findes ikke" });
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `attachment; filename=${out.invoice.invoice_number}.pdf`);
+  res.end(out.buffer);
+});
+app.post("/api/partner/quotes/:id/respond", requirePartner, async (req: any, res) => {
+  const decision = String(req.body.decision || "");
+  if (!["accept", "reject"].includes(decision)) return res.status(400).json({ error: "Vælg acceptér eller afvis" });
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const found = await client.query(
+      "SELECT q.id,a.payment_method FROM quotes q JOIN activities a ON a.id=q.activity_id WHERE q.id=$1 AND a.partner_account_id=$2",
+      [validId(req.params.id), req.partner.id],
+    );
+    if (!found.rowCount) throw new Error("Prisoverslaget findes ikke");
+    if (decision === "accept" && ["online betaling", "stripe"].includes(String(found.rows[0].payment_method || "").toLowerCase()))
+      throw new Error("Online betaling skal gennemføres, før prisoverslaget godkendes");
+    await decideQuote(client, found.rows[0].id, decision as "accept" | "reject", req.body.comment || null, null, `Partnerportal · ${req.partner.code}`);
+    await client.query("COMMIT");
+    res.json({ status: decision === "accept" ? "Accepteret" : "Afvist" });
+  } catch (e: any) {
+    await client.query("ROLLBACK");
+    res.status(400).json({ error: e.message });
+  } finally {
+    client.release();
   }
 });
 
@@ -6596,25 +6660,18 @@ app.get(
     res.end(buffer);
   },
 );
-app.get(
-  "/api/invoices/:id/pdf",
-  requireAuth,
-  requirePermission("finance.view"),
-  async (req, res) => {
-    const i = (
-      await query(
-        "SELECT i.*,a.serial_number FROM invoices i JOIN activities a ON a.id=i.activity_id WHERE i.id=$1",
-        [Number(req.params.id)],
-      )
-    ).rows[0];
-    if (!i) return res.status(404).json({ error: "Fakturaen findes ikke" });
-    const lines = (
-      await query(
-        "SELECT * FROM invoice_lines WHERE invoice_id=$1 ORDER BY id",
-        [i.id],
-      )
-    ).rows;
-    const buffer = await pdfBuffer((doc) => {
+async function invoicePdf(invoiceId: number, partnerAccountId: number | null = null) {
+  const i = (
+    await query(
+      "SELECT i.*,a.serial_number FROM invoices i JOIN activities a ON a.id=i.activity_id WHERE i.id=$1 AND ($2::int IS NULL OR (a.partner_account_id=$2 AND i.status IN ('Faktureret','Krediteret')))",
+      [invoiceId, partnerAccountId],
+    )
+  ).rows[0];
+  if (!i) return null;
+  const lines = (
+    await query("SELECT * FROM invoice_lines WHERE invoice_id=$1 ORDER BY id", [i.id])
+  ).rows;
+  const buffer = await pdfBuffer((doc) => {
       pdfTitle(
         doc,
         i.invoice_type || "Faktura",
@@ -6659,12 +6716,19 @@ app.get(
         })
         .text(`Total: ${Number(i.total).toFixed(2)} DKK`, { align: "right" });
     });
+  return { invoice: i, buffer };
+}
+app.get(
+  "/api/invoices/:id/pdf",
+  requireAuth,
+  requirePermission("finance.view"),
+  async (req, res) => {
+    const invoiceId = Number(req.params.id);
+    const out = Number.isInteger(invoiceId) && invoiceId > 0 ? await invoicePdf(invoiceId) : null;
+    if (!out) return res.status(404).json({ error: "Fakturaen findes ikke" });
     res.setHeader("Content-Type", "application/pdf");
-    res.setHeader(
-      "Content-Disposition",
-      `inline; filename=${i.invoice_number}.pdf`,
-    );
-    res.end(buffer);
+    res.setHeader("Content-Disposition", `inline; filename=${out.invoice.invoice_number}.pdf`);
+    res.end(out.buffer);
   },
 );
 app.get("/api/activities/:id/label.png", requireAuth, async (req, res) => {

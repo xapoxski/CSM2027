@@ -13,7 +13,7 @@ import {
   Upload,
   Wrench,
 } from "lucide-react";
-import { api, date } from "./api";
+import { api, date, money } from "./api";
 
 const payments = ["Kundebetalt", "Garanti/Reklamation"];
 const deliveries = [
@@ -625,8 +625,17 @@ export function PartnerPortalPage() {
     [items, setItems] = useState<any[]>([]),
     [selected, setSelected] = useState<any>(),
     [creating, setCreating] = useState(false),
-    [created, setCreated] = useState<any>();
-  const load = () => api<any[]>("/partner/activities").then(setItems);
+    [created, setCreated] = useState<any>(),
+    [view, setView] = useState<"cases" | "invoices">("cases"),
+    [invoices, setInvoices] = useState<any[]>([]),
+    [details, setDetails] = useState<any>(),
+    [search, setSearch] = useState(""),
+    [busy, setBusy] = useState(false);
+  const load = () =>
+    Promise.all([
+      api<any[]>("/partner/activities").then(setItems),
+      api<any[]>("/partner/invoices").then(setInvoices),
+    ]);
   useEffect(() => {
     api("/partner/me")
       .then((p) => {
@@ -652,11 +661,36 @@ export function PartnerPortalPage() {
   }
   async function open(id: number) {
     try {
+      setDetails(undefined);
       setSelected(await api(`/partner/activities/${id}`));
+      setDetails(await api(`/partner/activities/${id}/details`));
     } catch (e: any) {
       setError(e.message);
     }
   }
+  async function respondQuote(quote: any, decision: "accept" | "reject") {
+    let comment: string | null = null;
+    if (decision === "reject") {
+      comment = window.prompt("Begrundelse for afvisning (valgfri)", "") ?? null;
+      if (comment === null) return;
+    } else if (!window.confirm(`Acceptér prisoverslaget "${quote.title}" på ${money.format(quote.accepted_total)}?`)) return;
+    setBusy(true);
+    try {
+      await api(`/partner/quotes/${quote.id}/respond`, { method: "POST", body: JSON.stringify({ decision, comment }) });
+      await open(selected.id);
+      await load();
+    } catch (e: any) {
+      window.alert(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  const pdfUrl = (inv: any) => `/api/partner/invoices/${inv.id}/pdf`;
+  const shownItems = items.filter((a) =>
+    !search.trim() ||
+    [a.id, a.public_reference, a.partner_reference, a.customer_name_snapshot, a.product, a.serial_number]
+      .filter(Boolean).join(" ").toLowerCase().includes(search.trim().toLowerCase().replace(/^#/, "")),
+  );
   if (!ready)
     return (
       <main className="external-shell">
@@ -738,14 +772,24 @@ export function PartnerPortalPage() {
             afsluttede sager.
           </p>
         </div>
-        <button
-          onClick={() => {
-            setCreating(true);
-            setCreated(undefined);
-          }}
-        >
-          Ny indskrivning
-        </button>
+        <div className="partner-actions">
+          <div className="partner-tabs" role="tablist">
+            <button className={view === "cases" && !creating ? "active" : ""} onClick={() => { setView("cases"); setCreating(false); }}>
+              Sager
+            </button>
+            <button className={view === "invoices" && !creating ? "active" : ""} onClick={() => { setView("invoices"); setCreating(false); }}>
+              Fakturaer{invoices.length ? ` (${invoices.length})` : ""}
+            </button>
+          </div>
+          <button
+            onClick={() => {
+              setCreating(true);
+              setCreated(undefined);
+            }}
+          >
+            Ny indskrivning
+          </button>
+        </div>
       </div>
       {creating ? (
         <section className="partner-create">
@@ -778,6 +822,58 @@ export function PartnerPortalPage() {
             />
           )}
         </section>
+      ) : view === "invoices" ? (
+        <section className="partner-cases">
+          <div className="partner-case-summary">
+            <article>
+              <b>{invoices.filter((x) => x.invoice_type !== "Kreditnota").length}</b>
+              <span>Fakturaer</span>
+            </article>
+            <article>
+              <b>{invoices.filter((x) => x.invoice_type === "Kreditnota").length}</b>
+              <span>Kreditnotaer</span>
+            </article>
+            <article>
+              <b>{money.format(invoices.reduce((t, x) => t + Number(x.total || 0), 0))}</b>
+              <span>Samlet inkl. moms</span>
+            </article>
+          </div>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Nummer</th>
+                  <th>Type</th>
+                  <th>Sag</th>
+                  <th>Dato</th>
+                  <th>Forfald</th>
+                  <th>Total</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {invoices.map((i) => (
+                  <tr key={i.id}>
+                    <td><b>{i.invoice_number}</b></td>
+                    <td>{i.invoice_type}</td>
+                    <td><button className="link-button" onClick={() => open(i.activity_id)}>#{i.activity_id}</button></td>
+                    <td>{date(i.invoiced_at)}</td>
+                    <td>{i.due_date ? new Date(i.due_date).toLocaleDateString("da-DK") : "—"}</td>
+                    <td>{money.format(Number(i.total))}</td>
+                    <td><a className="partner-download" href={pdfUrl(i)}>Hent PDF</a></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {!invoices.length && (
+            <div className="partner-empty">
+              <Package />
+              <h2>Ingen fakturaer endnu</h2>
+              <p>Fakturaer vises her, når en sag er faktureret.</p>
+            </div>
+          )}
+        </section>
       ) : (
         <section className="partner-cases">
           <div className="partner-case-summary">
@@ -794,6 +890,12 @@ export function PartnerPortalPage() {
               <span>Sager i alt</span>
             </article>
           </div>
+          <input
+            className="partner-search"
+            placeholder="Søg sagsnr., reference, kunde, produkt eller serienr."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
           <div className="table-wrap">
             <table>
               <thead>
@@ -808,7 +910,7 @@ export function PartnerPortalPage() {
                 </tr>
               </thead>
               <tbody>
-                {items.map((a) => (
+                {shownItems.map((a) => (
                   <tr key={a.id}>
                     <td>
                       <b>#{a.id}</b>
@@ -826,6 +928,8 @@ export function PartnerPortalPage() {
                       >
                         {a.status}
                       </span>
+                      {a.open_quotes > 0 && <small className="partner-flag">Prisoverslag afventer svar</small>}
+                      {a.invoice_count > 0 && <small className="partner-flag invoice">Faktura klar</small>}
                     </td>
                     <td>{date(a.updated_at)}</td>
                     <td>
@@ -907,11 +1011,65 @@ export function PartnerPortalPage() {
                 ))}
               </section>
             )}
+            {!details && <p className="partner-loading">Henter status, prisoverslag og fakturaer…</p>}
+            {details?.quotes?.length > 0 && (
+              <section>
+                <h3>Prisoverslag</h3>
+                {details.quotes.map((q: any) => (
+                  <div className="partner-quote" key={q.id}>
+                    <div className="partner-quote-head">
+                      <b>{q.title}</b>
+                      <span className={`partner-status ${q.status === "Sendt" ? "" : "closed"}`}>{q.status === "Sendt" ? "Afventer jeres svar" : q.status}</span>
+                    </div>
+                    {q.text && <p>{q.text}</p>}
+                    <table>
+                      <tbody>
+                        {q.lines.filter((l: any) => l.outcome_section === "accepted").map((l: any, n: number) => (
+                          <tr key={n}><td>{l.description}</td><td>{Number(l.quantity)} × {money.format(Number(l.unit_price))}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <p className="partner-quote-total">
+                      Ved accept: <b>{money.format(q.accepted_total)}</b> inkl. moms
+                      {q.rejected_total > 0 && <> · Ved afvisning: <b>{money.format(q.rejected_total)}</b></>}
+                      {q.valid_until && <> · Gyldig til {date(q.valid_until)}</>}
+                    </p>
+                    {q.status === "Sendt" && (
+                      <div className="partner-quote-actions">
+                        <button disabled={busy} onClick={() => respondQuote(q, "accept")}>Acceptér</button>
+                        <button disabled={busy} className="secondary" onClick={() => respondQuote(q, "reject")}>Afvis</button>
+                      </div>
+                    )}
+                    {q.rejection_reason && <small>Begrundelse: {q.rejection_reason}</small>}
+                  </div>
+                ))}
+              </section>
+            )}
+            {details?.invoices?.length > 0 && (
+              <section>
+                <h3>Fakturaer</h3>
+                {details.invoices.map((i: any) => (
+                  <p key={i.id} className="partner-invoice-row">
+                    <span><b>{i.invoice_number}</b> · {i.invoice_type} · {date(i.invoiced_at)} · {money.format(Number(i.total))}</span>
+                    <a className="partner-download" href={pdfUrl(i)}>Hent PDF</a>
+                  </p>
+                ))}
+              </section>
+            )}
+            {details?.events?.length > 0 && (
+              <section>
+                <h3>Statushistorik</h3>
+                <ul className="partner-timeline">
+                  {details.events.map((e: any, n: number) => (
+                    <li key={n}><b>{e.title}</b><small>{date(e.created_at)}</small></li>
+                  ))}
+                </ul>
+              </section>
+            )}
             <div className="partner-privacy">
               <ShieldCheck />
               <span>
-                Interne logs, priser, tilbud og fakturaer vises ikke i
-                partnerportalen.
+                Interne noter og logs vises ikke i partnerportalen.
               </span>
             </div>
           </article>
