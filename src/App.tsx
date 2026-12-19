@@ -4374,6 +4374,22 @@ function Documents({ a, reload }: { a: Activity; reload: () => void }) {
               <Button
                 kind="ghost"
                 onClick={async () => {
+                  const name = window.prompt("Nyt filnavn", d.original_name);
+                  if (!name || name.trim() === d.original_name) return;
+                  try {
+                    await api(`/documents/${d.id}`, { method: "PATCH", body: JSON.stringify({ original_name: name }) });
+                    reload();
+                  } catch (e: any) {
+                    window.alert(e.message);
+                  }
+                }}
+              >
+                Omdøb
+              </Button>
+              <Button
+                kind="ghost"
+                onClick={async () => {
+                  if (!window.confirm(`Slet "${d.original_name}"? Filen kan ikke gendannes.`)) return;
                   await api(`/documents/${d.id}`, { method: "DELETE" });
                   reload();
                 }}

@@ -271,6 +271,22 @@ export function registerExtensionRoutes(app: Express, helpers: PdfHelpers) {
   registerTroubleshootingRoutes(app);
   registerBulletinRoutes(app);
   registerVanKitRoutes(app, helpers);
+  // Omdøb dokument på sag (filendelsen bevares)
+  app.patch("/api/documents/:id", requireAuth, async (req, res) => {
+    const id = validId(req.params.id);
+    const doc = id ? (await query("SELECT * FROM documents WHERE id=$1", [id])).rows[0] : null;
+    if (!doc) return res.status(404).json({ error: "Dokumentet findes ikke" });
+    let name = String(req.body.original_name || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim().slice(0, 200);
+    if (!name) return res.status(400).json({ error: "Filnavnet må ikke være tomt" });
+    const ext = (doc.original_name.match(/\.[A-Za-z0-9]{1,8}$/) || [""])[0];
+    if (ext && !name.toLowerCase().endsWith(ext.toLowerCase())) name += ext;
+    await query("UPDATE documents SET original_name=$1 WHERE id=$2", [name, id]);
+    await query(
+      "INSERT INTO activity_events(activity_id,type,title,body,metadata,created_by) VALUES($1,'document',$2,$3,$4,$5)",
+      [doc.activity_id, `Dokument omdøbt · ${name}`, `Tidligere navn: ${doc.original_name}`, JSON.stringify({ document_id: id }), req.user!.id],
+    );
+    res.json({ ...doc, original_name: name });
+  });
   // Skift egen adgangskode (kræver nuværende)
   app.post("/api/me/password", requireAuth, async (req, res) => {
     const current = String(req.body.current || ""), next = String(req.body.next || "");
