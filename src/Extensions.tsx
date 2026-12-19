@@ -934,3 +934,217 @@ export function TroubleshootingSettings() {
     </section>
   );
 }
+
+// ---------------------------------------------------------------------------
+// Servicebulletiner og nyheder
+// ---------------------------------------------------------------------------
+const sevTone: Record<string, string> = { Info: "info", Vigtig: "warn", Kritisk: "crit" };
+function BulletinItem({ b, onRead }: { b: any; onRead: (id: number) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <article className={`bulletin ${sevTone[b.severity] || "info"} ${b.is_read ? "read" : "unread"}`}>
+      <button
+        type="button"
+        onClick={() => {
+          setOpen(!open);
+          if (!b.is_read) onRead(b.id);
+        }}
+      >
+        <span className="bulletin-meta">
+          {b.pinned && "📌 "}
+          {b.category} · {b.severity}
+          {b.vendor ? ` · ${b.vendor}${b.product ? " " + b.product : ""}` : ""} · {new Date(b.valid_from).toLocaleDateString("da-DK")}
+        </span>
+        <b>{b.title}</b>
+        {!b.is_read && <i className="bulletin-dot">Ny</i>}
+      </button>
+      {open && (
+        <div className="bulletin-body">
+          {b.body}
+          <small>— {b.author || "Administrator"}</small>
+        </div>
+      )}
+    </article>
+  );
+}
+export function BulletinBoard({ vendor, product, title = "Nyheder og servicebulletiner", onlyService = false }: { vendor?: string; product?: string; title?: string; onlyService?: boolean }) {
+  const [items, setItems] = useState<any[]>([]);
+  useEffect(() => {
+    const qs = new URLSearchParams();
+    if (vendor) qs.set("vendor", vendor);
+    if (product) qs.set("product", product);
+    api<any[]>(`/bulletins?${qs}`)
+      .then((x) => setItems(onlyService ? x.filter((b) => b.category !== "Nyhed") : x))
+      .catch(() => {});
+  }, [vendor, product, onlyService]);
+  const read = (id: number) => {
+    setItems((x) => x.map((b) => (b.id === id ? { ...b, is_read: true } : b)));
+    void api(`/bulletins/${id}/read`, { method: "POST" }).catch(() => {});
+  };
+  if (!items.length) return null;
+  const unread = items.filter((b) => !b.is_read).length;
+  return (
+    <section className="card bulletin-board">
+      <div className="card-head">
+        <div>
+          <h2>{title}</h2>
+          <p>{unread ? `${unread} ulæst${unread === 1 ? "" : "e"}` : "Alle læst"} · klik for at læse</p>
+        </div>
+      </div>
+      <div className="bulletin-list">
+        {items.map((b) => (
+          <BulletinItem key={b.id} b={b} onRead={read} />
+        ))}
+      </div>
+    </section>
+  );
+}
+function BulletinDialog({ b, close, saved }: { b?: any; close: () => void; saved: () => void }) {
+  const [f, setF] = useState<any>(
+      b ? { ...b, valid_from: b.valid_from?.slice(0, 10), valid_to: b.valid_to?.slice(0, 10) || "" } : { category: "Nyhed", severity: "Info", active: true, pinned: false, valid_from: today(), valid_to: "" },
+    ),
+    [error, setError] = useState("");
+  const set = (k: string, v: any) => setF((x: any) => ({ ...x, [k]: v }));
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    try {
+      await api(b ? `/bulletins/${b.id}` : "/bulletins", { method: b ? "PUT" : "POST", body: JSON.stringify(f) });
+      saved();
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
+  return (
+    <div className="modal-backdrop">
+      <form className="modal wide-modal" onSubmit={submit}>
+        <div className="modal-head">
+          <div>
+            <span className="kicker">OPSLAG</span>
+            <h2>{b ? "Rediger opslag" : "Nyt opslag"}</h2>
+          </div>
+          <button type="button" onClick={close}>
+            ✕
+          </button>
+        </div>
+        <div className="form-grid">
+          <XField label="Titel" wide>
+            <input required value={f.title || ""} onChange={(e) => set("title", e.target.value)} />
+          </XField>
+          <XField label="Kategori">
+            <select value={f.category} onChange={(e) => set("category", e.target.value)}>
+              <option>Nyhed</option>
+              <option>Servicebulletin</option>
+              <option>Procedure</option>
+            </select>
+          </XField>
+          <XField label="Vigtighed">
+            <select value={f.severity} onChange={(e) => set("severity", e.target.value)}>
+              <option>Info</option>
+              <option>Vigtig</option>
+              <option>Kritisk</option>
+            </select>
+          </XField>
+          <XField label="Fabrikat (vises på sager med dette fabrikat)">
+            <input value={f.vendor || ""} onChange={(e) => set("vendor", e.target.value)} placeholder="Fx Apple" />
+          </XField>
+          <XField label="Produkt/model (valgfri)">
+            <input value={f.product || ""} onChange={(e) => set("product", e.target.value)} placeholder="Fx iPhone 13" />
+          </XField>
+          <XField label="Gyldig fra">
+            <input type="date" value={f.valid_from || ""} onChange={(e) => set("valid_from", e.target.value)} />
+          </XField>
+          <XField label="Gyldig til (valgfri)">
+            <input type="date" value={f.valid_to || ""} onChange={(e) => set("valid_to", e.target.value)} />
+          </XField>
+          <XField label="Tekst" wide>
+            <textarea required rows={8} value={f.body || ""} onChange={(e) => set("body", e.target.value)} />
+          </XField>
+          <label className="scan-check">
+            <input type="checkbox" checked={!!f.pinned} onChange={(e) => set("pinned", e.target.checked)} /> Fastgjort øverst
+          </label>
+          <label className="scan-check">
+            <input type="checkbox" checked={f.active !== false} onChange={(e) => set("active", e.target.checked)} /> Aktiv
+          </label>
+        </div>
+        <Notice error={error} />
+        <div className="modal-actions">
+          <XButton type="button" kind="ghost" onClick={close}>
+            Annuller
+          </XButton>
+          <XButton>Gem opslag</XButton>
+        </div>
+      </form>
+    </div>
+  );
+}
+export function BulletinSettings() {
+  const [items, setItems] = useState<any[]>([]),
+    [editing, setEditing] = useState<any>();
+  const load = () => api<any[]>("/bulletins/all").then(setItems);
+  useEffect(() => {
+    void load();
+  }, []);
+  return (
+    <section className="card activity-card">
+      <div className="card-head">
+        <div>
+          <h2>Nyheder og servicebulletiner</h2>
+          <p>Opslag til medarbejderne. Servicebulletiner med fabrikat vises også under Fejlsøgning på sager med samme fabrikat.</p>
+        </div>
+        <XButton onClick={() => setEditing({})}>+ Nyt opslag</XButton>
+      </div>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Titel</th>
+              <th>Kategori</th>
+              <th>Fabrikat</th>
+              <th>Gyldig</th>
+              <th>Læst af</th>
+              <th>Status</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((b) => (
+              <tr key={b.id}>
+                <td>
+                  <b>
+                    {b.pinned ? "📌 " : ""}
+                    {b.title}
+                  </b>
+                  <small>{b.severity}</small>
+                </td>
+                <td>{b.category}</td>
+                <td>{[b.vendor, b.product].filter(Boolean).join(" ") || "Alle"}</td>
+                <td>
+                  {new Date(b.valid_from).toLocaleDateString("da-DK")}
+                  {b.valid_to ? ` – ${new Date(b.valid_to).toLocaleDateString("da-DK")}` : ""}
+                </td>
+                <td>{b.read_count}</td>
+                <td>{b.active ? "Aktiv" : "Arkiveret"}</td>
+                <td>
+                  <XButton kind="ghost" onClick={() => setEditing(b)}>
+                    Rediger
+                  </XButton>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!items.length && <p className="scan-idle" style={{ padding: "0 25px 20px" }}>Ingen opslag endnu.</p>}
+      </div>
+      {editing && (
+        <BulletinDialog
+          b={editing.id ? editing : undefined}
+          close={() => setEditing(undefined)}
+          saved={() => {
+            setEditing(undefined);
+            void load();
+          }}
+        />
+      )}
+    </section>
+  );
+}

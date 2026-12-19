@@ -51,7 +51,7 @@ import {
 import { api, date, money } from "./api";
 import type { Activity, Lookups, User } from "./types";
 import PosPage from "./PosPage";
-import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, TroubleshootingPanel, TroubleshootingSettings, companyNameSync } from "./Extensions";
+import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, TroubleshootingPanel, TroubleshootingSettings, BulletinBoard, BulletinSettings, companyNameSync } from "./Extensions";
 import { PartnerPortalPage, PublicIntakePage, PublicPhotoUploadPage, PublicQuoteResponsePage } from "./ExternalPortals";
 
 type Page =
@@ -725,6 +725,7 @@ function Dashboard({
           </article>
         ))}
       </div>
+      <BulletinBoard />
       <div className="dashboard-grid">
         <section className="card recent">
           <div className="card-head">
@@ -3005,7 +3006,12 @@ function ActivityDetail({
           )}{" "}
           {tab === "Beskeder" && <MessagesEmail a={a} reload={load} />}{" "}
           {tab === "Links" && <ActivityLinks a={a} />}{" "}
-          {tab === "Fejlsøgning" && <TroubleshootingPanel activityId={a.id} onSaved={load} />}{" "}
+          {tab === "Fejlsøgning" && (
+            <>
+              {a.vendor && <BulletinBoard vendor={a.vendor} product={a.product || undefined} onlyService title={`Servicebulletiner for ${a.vendor}`} />}
+              <TroubleshootingPanel activityId={a.id} onSaved={load} />
+            </>
+          )}{" "}
           {tab === "Historik" && <HistoryPanel a={a} reload={load} />}
         </div>
         {showStatus && (
@@ -12464,6 +12470,7 @@ function SettingsPage({ user }: { user: User }) {
       </div>
       {canManageSettings && <CompanySettings />}
       {canManageSettings && <TroubleshootingSettings />}
+      {canManageSettings && <BulletinSettings />}
       <PrinterSettings />
       {canManageUsers &&
         (error ? (

@@ -111,6 +111,20 @@ export async function initExtensions() {
   `).catch(() => {});
   await refreshCompany();
   await initTroubleshooting();
+  await query(`
+    CREATE TABLE IF NOT EXISTS bulletins (
+      id SERIAL PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT 'Nyhed' CHECK (category IN ('Nyhed','Servicebulletin','Procedure')),
+      severity TEXT NOT NULL DEFAULT 'Info' CHECK (severity IN ('Info','Vigtig','Kritisk')),
+      vendor TEXT, product TEXT, pinned BOOLEAN NOT NULL DEFAULT false, active BOOLEAN NOT NULL DEFAULT true,
+      valid_from DATE NOT NULL DEFAULT CURRENT_DATE, valid_to DATE,
+      created_by INTEGER REFERENCES users(id), created_at TIMESTAMPTZ NOT NULL DEFAULT now(), updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+    CREATE TABLE IF NOT EXISTS bulletin_reads (
+      bulletin_id INTEGER NOT NULL REFERENCES bulletins(id) ON DELETE CASCADE, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      read_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (bulletin_id, user_id)
+    );
+  `);
 }
 
 // ---------------------------------------------------------------------------
@@ -249,6 +263,7 @@ export function registerExtensionRoutes(app: Express, helpers: PdfHelpers) {
   });
   registerLogisticsRoutes(app, helpers);
   registerTroubleshootingRoutes(app);
+  registerBulletinRoutes(app);
 
   // Dubletadvarsel ved oprettelse: åbne sager og sager lukket inden for 90 dage med samme serienr./IMEI
   app.get("/api/activities-serial-check", requireAuth, async (req, res) => {
@@ -465,6 +480,73 @@ function registerTroubleshootingRoutes(app: Express) {
     res.json(id ? (await query(
       "SELECT r.*,f.name flow_name,u.name user_name FROM troubleshooting_runs r JOIN troubleshooting_flows f ON f.id=r.flow_id LEFT JOIN users u ON u.id=r.user_id WHERE r.activity_id=$1 ORDER BY r.id DESC",
       [id])).rows : []);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Servicebulletiner og nyheder
+// ---------------------------------------------------------------------------
+function registerBulletinRoutes(app: Express) {
+  const fields = (b: any) => {
+    const title = str(b.title, 200), body = String(b.body || "").trim().slice(0, 10000);
+    if (!title || !body) throw new Error("Titel og tekst skal udfyldes");
+    const category = ["Nyhed", "Servicebulletin", "Procedure"].includes(b.category) ? b.category : "Nyhed";
+    const severity = ["Info", "Vigtig", "Kritisk"].includes(b.severity) ? b.severity : "Info";
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(b.valid_from || "") ? b.valid_from : null;
+    const to = /^\d{4}-\d{2}-\d{2}$/.test(b.valid_to || "") ? b.valid_to : null;
+    if (from && to && to < from) throw new Error("Slutdato ligger før startdato");
+    return [title, body, category, severity, str(b.vendor, 80), str(b.product, 120), !!b.pinned, b.active !== false, from, to];
+  };
+  // Aktive opslag til medarbejdere (evt. filtreret på fabrikat/produkt)
+  app.get("/api/bulletins", requireAuth, async (req, res) => {
+    const vendor = str(req.query.vendor, 80), product = str(req.query.product, 120);
+    const r = await query(
+      `SELECT b.*,u.name author,(br.user_id IS NOT NULL) is_read FROM bulletins b
+       LEFT JOIN users u ON u.id=b.created_by
+       LEFT JOIN bulletin_reads br ON br.bulletin_id=b.id AND br.user_id=$1
+       WHERE b.active AND b.valid_from<=CURRENT_DATE AND (b.valid_to IS NULL OR b.valid_to>=CURRENT_DATE)
+         AND ($2::text IS NULL OR (b.vendor IS NOT NULL AND lower($2) LIKE '%'||lower(b.vendor)||'%'))
+         AND ($3::text IS NULL OR b.product IS NULL OR lower($3) LIKE '%'||lower(b.product)||'%')
+       ORDER BY b.pinned DESC, CASE b.severity WHEN 'Kritisk' THEN 0 WHEN 'Vigtig' THEN 1 ELSE 2 END, b.valid_from DESC, b.id DESC
+       LIMIT 50`,
+      [req.user!.id, vendor, product],
+    );
+    res.json(r.rows);
+  });
+  app.get("/api/bulletins/all", requireAuth, requirePermission("settings.manage"), async (_req, res) => {
+    res.json((await query(
+      "SELECT b.*,u.name author,(SELECT count(*)::int FROM bulletin_reads r WHERE r.bulletin_id=b.id) read_count FROM bulletins b LEFT JOIN users u ON u.id=b.created_by ORDER BY b.active DESC,b.valid_from DESC,b.id DESC LIMIT 300",
+    )).rows);
+  });
+  app.post("/api/bulletins", requireAuth, requirePermission("settings.manage"), async (req, res) => {
+    try {
+      const f = fields(req.body);
+      const r = await query(
+        "INSERT INTO bulletins(title,body,category,severity,vendor,product,pinned,active,valid_from,valid_to,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9::date,CURRENT_DATE),$10,$11) RETURNING *",
+        [...f, req.user!.id],
+      );
+      res.status(201).json(r.rows[0]);
+    } catch (e: any) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+  app.put("/api/bulletins/:id", requireAuth, requirePermission("settings.manage"), async (req, res) => {
+    try {
+      const f = fields(req.body);
+      const r = await query(
+        "UPDATE bulletins SET title=$1,body=$2,category=$3,severity=$4,vendor=$5,product=$6,pinned=$7,active=$8,valid_from=COALESCE($9::date,valid_from),valid_to=$10,updated_at=now() WHERE id=$11 RETURNING *",
+        [...f, validId(req.params.id)],
+      );
+      if (!r.rowCount) return res.status(404).json({ error: "Opslaget findes ikke" });
+      res.json(r.rows[0]);
+    } catch (e: any) {
+      res.status(400).json({ error: e.message });
+    }
+  });
+  app.post("/api/bulletins/:id/read", requireAuth, async (req, res) => {
+    const id = validId(req.params.id);
+    if (id) await query("INSERT INTO bulletin_reads(bulletin_id,user_id) SELECT id,$2 FROM bulletins WHERE id=$1 ON CONFLICT DO NOTHING", [id, req.user!.id]);
+    res.status(204).end();
   });
 }
 

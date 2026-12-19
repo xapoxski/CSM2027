@@ -121,3 +121,15 @@
 .flow-step input:not([type=checkbox]),.flow-step select,.flow-step textarea,.ts-start select,.ts-step textarea,.logistics-search input{border:1px solid #d5dde6;background:#fff;border-radius:8px;color:#34445a;outline:0;min-height:36px;padding:8px 10px;font:inherit;font-size:13px}
 .flow-step textarea,.ts-step textarea{width:100%;resize:vertical}
 .flow-step-head input{font-weight:600}
+/* Opslag */
+.bulletin-board{margin-bottom:22px}
+.bulletin-list{padding:0 22px 18px;display:flex;flex-direction:column;gap:8px}
+.bulletin{border:1px solid var(--line);border-left:4px solid #94a3b8;border-radius:10px;background:#fff}
+.bulletin.warn{border-left-color:#f59e0b}.bulletin.crit{border-left-color:#dc2626}.bulletin.info{border-left-color:#3b82f6}
+.bulletin.read{opacity:.8}
+.bulletin>button{all:unset;cursor:pointer;display:flex;flex-direction:column;gap:2px;padding:10px 14px;width:calc(100% - 28px);position:relative}
+.bulletin-meta{font-size:11px;color:var(--muted)}
+.bulletin-dot{position:absolute;right:12px;top:12px;font-style:normal;font-size:10px;font-weight:700;background:#dc2626;color:#fff;border-radius:999px;padding:2px 7px}
+.bulletin-body{padding:0 14px 12px;white-space:pre-wrap;font-size:13px;color:#334155}
+.bulletin-body small{display:block;margin-top:8px;color:var(--muted)}
+.troubleshooting .bulletin-board{box-shadow:none;border:0;margin:0}
