@@ -266,6 +266,7 @@ export async function initializeDatabase() {
   await query("ALTER TABLE master_data ADD COLUMN IF NOT EXISTS valid_to DATE");
   await query("ALTER TABLE users ADD COLUMN IF NOT EXISTS employment_start_date DATE NOT NULL DEFAULT CURRENT_DATE");
   await query("ALTER TABLE users ADD COLUMN IF NOT EXISTS employment_end_date DATE");
+  await query("ALTER TABLE messages ADD COLUMN IF NOT EXISTS attachments JSONB NOT NULL DEFAULT '[]'::jsonb");
   await query("INSERT INTO warehouse_stock(warehouse_id,part_catalog_id,quantity,reorder_level,location) SELECT w.id,p.id,p.stock_quantity,p.reorder_level,p.location FROM warehouses w CROSS JOIN part_catalog p WHERE w.code='HOVED' ON CONFLICT(warehouse_id,part_catalog_id) DO NOTHING");
   await query(`INSERT INTO master_data(category,code,name,sort_order,config) VALUES
     ('service_type','CUSTOMER','Kundebetalt',10,'{}'),('service_type','WARRANTY','Garanti/reklamation',20,'{}'),('service_type','GOODWILL','Kulance',30,'{}'),('service_type','INVOICE','Faktura',40,'{}'),

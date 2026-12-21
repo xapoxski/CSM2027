@@ -11,6 +11,7 @@
 > | `Logistics/Packages/PackagesOfTheDay*.aspx`, `FindPackage.aspx` | **Indført** som Logistik › Dagens forsendelser (pr. butik/dato/retning + PDF-afhentningskvittering med underskriftsfelt) og Find pakkeseddel. |
 > | Rapporter og udskrifter (21.12.2026) | Alle syv rapporter under Rapporter laver rigtige PDF'er for den valgte periode (aktivitetsliste, serienummerhistorik, reservedelshistorik, bekræftelsesrapport, faktureringsgrundlag, returdele uden kreditnota, flow og kapacitet). Sagens udskriftsmenu giver servicerapport med/uden priser, kunderapport/kvittering, følgeseddel og label. Udskriv kø giver arbejdslisten som PDF. |
 | Prisoverslag-PDF (21.12.2026) | Designet PDF med kunde/produkt, "Ved accept"- og "Ved afvisning"-sektioner, moms og svarstatus (accepteret/afvist med dato og begrundelse). Hentes internt fra Tilbud-fanen, af partneren i partnerportalen og af kunden fra svarlinket. Kladder vises aldrig udadtil. |
+| E-mail med vedhæftninger (21.12.2026) | Fra sagens Beskeder-fane kan der vedhæftes sagsdokumenter, servicerapport (med/uden priser), kunderapport, følgeseddel, prisoverslag og fakturerede fakturaer som PDF (højst 10 stk./15 MB). Prisoverslag sendes nu altid med PDF vedhæftet. Prisoverslag, fakturaer og priser kræver økonomiadgang. Vedhæftningernes navne gemmes i mailhistorikken. |
 | Overførsler mellem butikker | Lageranmodninger afsendes nu som **undervejs** og kvitteres af modtagerbutikken (difference noteres); afsender kan annullere; "Send varer" direkte fra eget lager. |
 > | `Activity/VanKit2.aspx`, `Logistics/ServiceCar*`, `Warehouse/VanKit*` | **Indført**: servicebil som lager med tilknyttet tekniker, standardantal pr. vare og genopfyldning fra butikken (som overførsel undervejs). |
 > | `FlowChart.aspx` / `FlowCharts.aspx` ("Spørge Jørgen") | **Indført**: fejlsøgningsflows med Ja/Nej/Næste-trin, editor under Indstillinger, fane "Fejlsøgning" på sagen; forløb valideres og gemmes i historikken. |
@@ -129,7 +130,7 @@ Auditsporet registrerer nu oprettelse, redigering, statusskift/lukning, reserved
 
 **Indført (dec. 2026):** alle rapporter under Rapporter er rigtige PDF'er for den valgte periode; servicerapport, kunderapport med/uden pris, bekræftelsesrapport, følgeseddel, label, arbejdsliste, prisoverslag-PDF og faktura-/kreditnota-PDF.
 
-Der mangler: tilbehørslabels og vedhæftning af PDF'er i e-mails.
+Der mangler: tilbehørslabels.
 
 ## Kunder og brugere – indført/forbedret
 
@@ -196,8 +197,8 @@ FSC, Adler, Blueline/Fujitsu-regler, ScalePoint-statusintegration og automatisk 
 | 15 | `Activity/Print.aspx` | **Indført** | Udskriftsmenu på sagen: servicerapport med/uden priser, kunderapport/kvittering, følgeseddel og label. |
 | 16 | `Activity/Quote.aspx` | **Indført (kerne)** | Flere linjer, typer, katalogdele, moms, gem/redigér kladde og ordre ved accept; skabeloner mangler. |
 | 17 | `Activity/QuoteLine.aspx` | **Indført (kerne)** | Kladde-redigering erstatter alle linjer samlet; linjer har type og reservedelskobling. |
-| 18 | `Activity/QuotePDF.aspx` | **Indført** | PDF med kunde-, pris-, gebyr-, svar- og linjesektioner; kan hentes internt, i partnerportalen og fra kundens svarlink. Vedhæftning i e-mail mangler. |
-| 19 | `Activity/QuoteSummary.aspx` | **Indført (kerne)** | E-mail, print, PDF, accept/afvisning, annullering og automatisk delordre; bilag mangler. |
+| 18 | `Activity/QuotePDF.aspx` | **Indført** | PDF med kunde-, pris-, gebyr-, svar- og linjesektioner; vedhæftes automatisk mailen og kan hentes internt, i partnerportalen og fra kundens svarlink. |
+| 19 | `Activity/QuoteSummary.aspx` | **Indført** | E-mail med PDF, print, accept/afvisning, annullering og automatisk delordre; sagsdokumenter kan vedhæftes via Beskeder. |
 | 20 | `Activity/Report.aspx` | **Indført** | Servicerapport og kunderapport med/uden priser, status, dele, fakturaadresse og stregkode. |
 | 21 | `Activity/Status.aspx` | **Indført (kerne)** | Statuswizard, under-/lukkekode, ETA, lukningskontrol, e-mail og admin-genåbning. ScalePoint-regler er udfaset. |
 | 22 | `Activity/Summary.aspx` | **Delvist** | Samlet sagsoversigt, workflowstatus, links og typehistorik. |

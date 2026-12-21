@@ -449,7 +449,8 @@ async function configuredMailTransport() {
     }),
   };
 }
-async function sendConfiguredMail(to: string, subject: string, body: string) {
+type MailAttachment = { filename: string; content: Buffer; contentType?: string };
+async function sendConfiguredMail(to: string, subject: string, body: string, attachments: MailAttachment[] = []) {
   const { settings, transport } = await configuredMailTransport();
   await transport.sendMail({
     from: {
@@ -460,6 +461,7 @@ async function sendConfiguredMail(to: string, subject: string, body: string) {
     to,
     subject,
     text: body,
+    attachments: attachments.length ? attachments : undefined,
   });
 }
 const communicationTriggers = ["ONLINE_CREATED","STORE_RECEIVED","PART_ORDERED","CUSTOMER_CONTACT_REQUIRED","READY_FOR_PICKUP","READY_FOR_PAYMENT","CLOSED"];
@@ -3143,7 +3145,8 @@ app.post(
         `Svar sikkert på prisoverslaget her:\n${responseUrl}`,
       ].filter(Boolean).join("\n\n");
       try {
-        await sendConfiguredMail(recipient, q.title, body);
+        const pdf = await quotePdf(q.id);
+        await sendConfiguredMail(recipient, q.title, body, pdf ? [{ filename: `prisoverslag-${q.id}.pdf`, content: pdf.buffer, contentType: "application/pdf" }] : []);
       } catch (e: any) {
         return res.status(400).json({ error: e.message });
       }
@@ -3153,8 +3156,8 @@ app.post(
       );
       if (q.revision_mode === "Erstatter" && q.parent_quote_id) await query("UPDATE quotes SET active_for_billing=false,updated_at=now() WHERE id=$1", [q.parent_quote_id]);
       await query(
-        "INSERT INTO messages(activity_id,channel,recipient,subject,body,status,created_by) VALUES($1,'E-mail',$2,$3,$4,'Afsendt',$5)",
-        [q.activity_id, recipient, q.title, body, req.user!.id],
+        "INSERT INTO messages(activity_id,channel,recipient,subject,body,status,created_by,attachments) VALUES($1,'E-mail',$2,$3,$4,'Afsendt',$5,$6)",
+        [q.activity_id, recipient, q.title, body, req.user!.id, JSON.stringify([`prisoverslag-${q.id}.pdf`])],
       );
     } else if (action === "accept") {
       if (!["Kladde", "Sendt"].includes(q.status))
@@ -3306,38 +3309,103 @@ app.post("/api/public/quotes/:token/respond", quoteRespondRateLimit, async (req,
     await client.query("COMMIT"); res.json({status:decision==="accept"?"Accepteret":"Afvist"});
   }catch(e:any){await client.query("ROLLBACK");res.status(400).json({error:e.message});}finally{client.release();}
 });
+// Vedhæftninger til e-mails fra sagen: sagsdokumenter, sagsrapporter, prisoverslag og fakturaer som PDF.
+const MAIL_ATTACHMENT_LIMIT = 15 * 1024 * 1024;
+const mailReportTypes: Record<string, { type: string; prices: boolean; label: string }> = {
+  service: { type: "service", prices: true, label: "Servicerapport med priser" },
+  "service-noprices": { type: "service", prices: false, label: "Servicerapport uden priser" },
+  customer: { type: "customer", prices: true, label: "Kunderapport / kvittering" },
+  delivery: { type: "delivery", prices: true, label: "Følgeseddel" },
+};
+async function mailAttachmentOptions(activityId: number, user: Express.Request["user"]) {
+  const finance = hasPermission(user, "finance.view");
+  const documents = (await query("SELECT id,original_name name,size_bytes,mime_type FROM documents WHERE activity_id=$1 ORDER BY id DESC", [activityId])).rows;
+  const reports = Object.entries(mailReportTypes)
+    .filter(([key]) => finance || key !== "service")
+    .map(([key, r]) => ({ id: key, name: r.label }));
+  const quotes = finance ? (await query("SELECT id,title name,status FROM quotes WHERE activity_id=$1 ORDER BY id DESC", [activityId])).rows : [];
+  const invoices = finance ? (await query("SELECT id,invoice_number name,invoice_type,status FROM invoices WHERE activity_id=$1 AND status IN ('Faktureret','Krediteret') ORDER BY id DESC", [activityId])).rows : [];
+  return { documents, reports, quotes, invoices };
+}
+async function buildMailAttachments(activityId: number, specs: any, user: Express.Request["user"]) {
+  if (specs == null) return [] as MailAttachment[];
+  if (!Array.isArray(specs) || specs.length > 10) throw new Error("Vælg højst 10 vedhæftninger");
+  const finance = hasPermission(user, "finance.view");
+  const out: MailAttachment[] = [];
+  const seen = new Set<string>();
+  for (const spec of specs) {
+    const kind = String(spec?.kind || ""), key = `${kind}:${spec?.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    if (kind === "document") {
+      const id = validId(spec.id);
+      const d = id ? (await query("SELECT * FROM documents WHERE id=$1 AND activity_id=$2", [id, activityId])).rows[0] : null;
+      if (!d) throw new Error("Dokumentet findes ikke på sagen");
+      const file = path.join(uploadDir, path.basename(d.stored_name));
+      if (!fs.existsSync(file)) throw new Error(`Filen ${d.original_name} mangler på serveren`);
+      out.push({ filename: d.original_name, content: await fs.promises.readFile(file), contentType: d.mime_type || undefined });
+    } else if (kind === "report") {
+      const r = mailReportTypes[String(spec.id)];
+      if (!r || (r.prices && r.type === "service" && !finance)) throw new Error("Rapporttypen kan ikke vedhæftes");
+      const pdf = await activityReportPdf(activityId, r.type, user, r.prices);
+      if (!pdf) throw new Error("Sagen findes ikke");
+      out.push({ filename: pdf.filename, content: pdf.buffer, contentType: "application/pdf" });
+    } else if (kind === "quote" || kind === "invoice") {
+      if (!finance) throw new Error("Prisoverslag og fakturaer kræver økonomiadgang");
+      const id = validId(spec.id);
+      const table = kind === "quote" ? "quotes" : "invoices";
+      const own = id ? await query(`SELECT id FROM ${table} WHERE id=$1 AND activity_id=$2${kind === "invoice" ? " AND status IN ('Faktureret','Krediteret')" : ""}`, [id, activityId]) : { rowCount: 0 };
+      if (!own.rowCount) throw new Error(kind === "quote" ? "Prisoverslaget findes ikke på sagen" : "Fakturaen findes ikke på sagen eller er ikke faktureret endnu");
+      if (kind === "quote") {
+        const pdf = await quotePdf(id!);
+        out.push({ filename: `prisoverslag-${id}.pdf`, content: pdf!.buffer, contentType: "application/pdf" });
+      } else {
+        const pdf = await invoicePdf(id!);
+        out.push({ filename: `${pdf!.invoice.invoice_number}.pdf`, content: pdf!.buffer, contentType: "application/pdf" });
+      }
+    } else throw new Error("Ukendt vedhæftning");
+  }
+  if (out.reduce((t, a) => t + a.content.length, 0) > MAIL_ATTACHMENT_LIMIT) throw new Error("Vedhæftningerne fylder over 15 MB tilsammen");
+  return out;
+}
+app.get("/api/activities/:id/mail-attachments", requireAuth, async (req, res) => {
+  const id = validId(req.params.id);
+  if (!id || !(await query("SELECT 1 FROM activities WHERE id=$1", [id])).rowCount) return res.status(404).json({ error: "Sagen findes ikke" });
+  res.json(await mailAttachmentOptions(id, req.user));
+});
 app.post("/api/activities/:id/messages", requireAuth, async (req, res) => {
-  const b = req.body;
+  const b = req.body, activityId = validId(req.params.id);
+  if (!activityId || !(await query("SELECT 1 FROM activities WHERE id=$1", [activityId])).rowCount)
+    return res.status(404).json({ error: "Sagen findes ikke" });
   if (b.channel !== "E-mail")
     return res.status(400).json({ error: "Kun e-mail er en aktiv kundekanal" });
+  if (!String(b.recipient || "").trim() || !String(b.body || "").trim())
+    return res.status(400).json({ error: "Modtager og besked skal udfyldes" });
+  let attachments: MailAttachment[] = [];
+  try {
+    attachments = await buildMailAttachments(activityId, b.attachments, req.user);
+  } catch (e: any) {
+    return res.status(400).json({ error: e.message });
+  }
+  const subject = b.subject || `Vedrørende aktivitet ${activityId}`;
   let mailStatus = b.send ? "Klar til afsendelse" : "Kladde";
   if (b.send) {
     try {
-      await sendConfiguredMail(
-        b.recipient,
-        b.subject || `Vedrørende aktivitet ${req.params.id}`,
-        b.body,
-      );
+      await sendConfiguredMail(b.recipient, subject, b.body, attachments);
       mailStatus = "Afsendt";
     } catch {}
   }
+  const names = attachments.map((x) => x.filename);
   const result = await query(
-    "INSERT INTO messages(activity_id,channel,recipient,subject,body,status,created_by) VALUES($1,'E-mail',$2,$3,$4,$5,$6) RETURNING *",
-    [
-      Number(req.params.id),
-      b.recipient,
-      b.subject || null,
-      b.body,
-      mailStatus,
-      req.user!.id,
-    ],
+    "INSERT INTO messages(activity_id,channel,recipient,subject,body,status,created_by,attachments) VALUES($1,'E-mail',$2,$3,$4,$5,$6,$7) RETURNING *",
+    [activityId, b.recipient, b.subject || null, b.body, mailStatus, req.user!.id, JSON.stringify(names)],
   );
   await query(
     "INSERT INTO activity_events(activity_id,type,title,body,created_by) VALUES($1,'message',$2,$3,$4)",
     [
-      Number(req.params.id),
-      `E-mail til ${b.recipient}`,
-      b.subject || b.body,
+      activityId,
+      `E-mail til ${b.recipient}${names.length ? ` · ${names.length} vedhæftning${names.length > 1 ? "er" : ""}` : ""}`,
+      (b.subject || b.body) + (names.length ? `\nVedhæftet: ${names.join(", ")}` : ""),
       req.user!.id,
     ],
   );
@@ -6395,15 +6463,14 @@ app.get("/api/printer-settings/test/:kind", requireAuth, async (req, res) => {
   res.type("html").send(printableHtml("Printertest", pageSize, body, profile));
 });
 
-app.get("/api/activities/:id/report.pdf", requireAuth, async (req, res) => {
-  const id = Number(req.params.id),
-    type = String(req.query.type || "service").toLowerCase(),
+// Sagsrapporter som PDF (servicerapport, kunderapport, følgeseddel). Bruges af udskriftsmenuen og som mailvedhæftning.
+async function activityReportPdf(id: number, rawType: string, user: Express.Request["user"], pricesWanted = true) {
+  const type = String(rawType || "service").toLowerCase(),
     r = await query(
       "SELECT a.*,c.name customer_name,c.contact_name customer_contact,c.email customer_master_email,c.phone customer_master_phone,u.name assigned_name,s.name store_name,s.address store_address,s.postal_code store_postal_code,s.city store_city FROM activities a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN users u ON u.id=a.assigned_to LEFT JOIN stores s ON s.id=COALESCE(a.store_id,u.store_id,a.intake_store_id) WHERE a.id=$1",
       [id],
     );
-  if (!r.rowCount)
-    return res.status(404).json({ error: "Aktiviteten findes ikke" });
+  if (!r.rowCount) return null;
   const a = r.rows[0];
   a.customer_email = a.customer_email || a.customer_master_email;
   a.customer_phone = a.customer_phone || a.customer_master_phone;
@@ -6421,7 +6488,6 @@ app.get("/api/activities/:id/report.pdf", requireAuth, async (req, res) => {
       delivery: "Følgeseddel",
     },
     title = titles[type] || titles.service;
-  res.setHeader("Cache-Control", "private, no-store, max-age=0");
   if (type === "service") {
     const barcode = await bwipjs.toBuffer({
       bcid: "code128",
@@ -6432,20 +6498,14 @@ app.get("/api/activities/:id/report.pdf", requireAuth, async (req, res) => {
       padding: 0,
     });
     const includePrices =
-        hasPermission(req.user, "finance.view") &&
-        String(req.query.prices || "1") !== "0",
+        hasPermission(user, "finance.view") && pricesWanted,
       serviceBuffer = await buildServiceReport(
         a,
         parts,
         barcode,
         includePrices,
       );
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader(
-      "Content-Disposition",
-      `inline; filename=servicerapport-${id}.pdf`,
-    );
-    return res.end(serviceBuffer);
+    return { buffer: serviceBuffer, filename: `servicerapport-${id}${includePrices ? "" : "-uden-priser"}.pdf` };
   }
   const buffer = await pdfBuffer((doc) => {
     pdfTitle(
@@ -6524,12 +6584,16 @@ app.get("/api/activities/:id/report.pdf", requireAuth, async (req, res) => {
         "Dato / underskrift: ______________________________________________",
       );
   });
+  return { buffer, filename: `${String(title).toLowerCase().replace(/ø/g, "oe")}-${id}.pdf` };
+}
+app.get("/api/activities/:id/report.pdf", requireAuth, async (req, res) => {
+  const id = validId(req.params.id);
+  const out = id ? await activityReportPdf(id, String(req.query.type || "service"), req.user, String(req.query.prices || "1") !== "0") : null;
+  if (!out) return res.status(404).json({ error: "Aktiviteten findes ikke" });
+  res.setHeader("Cache-Control", "private, no-store, max-age=0");
   res.setHeader("Content-Type", "application/pdf");
-  res.setHeader(
-    "Content-Disposition",
-    `inline; filename=aktivitet-${id}-${type}.pdf`,
-  );
-  res.end(buffer);
+  res.setHeader("Content-Disposition", `inline; filename=${out.filename}`);
+  res.end(out.buffer);
 });
 // Prisoverslag som PDF. Bruges internt, fra partnerportalen og fra kundens svarlink.
 // partnerAccountId / onlyShared begrænser til prisoverslag, der er sendt til kunden.

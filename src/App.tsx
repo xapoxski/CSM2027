@@ -47,6 +47,7 @@ import {
   Wrench,
   X,
   Truck,
+  Paperclip,
 } from "lucide-react";
 import { api, date, money } from "./api";
 import type { Activity, Lookups, User } from "./types";
@@ -4359,19 +4360,48 @@ function MessagesEmail({ a, reload }: { a: Activity; reload: () => void }) {
       subject: `Vedrørende aktivitet ${a.id}`,
       body: "",
     }),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(false),
+    [options, setOptions] = useState<any>(),
+    [chosen, setChosen] = useState<string[]>([]);
+  useEffect(() => {
+    api<any>(`/activities/${a.id}/mail-attachments`)
+      .then(setOptions)
+      .catch(() => setOptions(undefined));
+  }, [a.id, a.documents?.length, a.quotes?.length]);
+  const toggle = (key: string) =>
+    setChosen((c) => (c.includes(key) ? c.filter((x) => x !== key) : [...c, key]));
+  const groups: [string, string, any[]][] = options
+    ? [
+        ["report", "Rapporter", options.reports],
+        ["quote", "Prisoverslag", options.quotes],
+        ["invoice", "Fakturaer", options.invoices],
+        ["document", "Dokumenter på sagen", options.documents],
+      ].filter((g: any) => g[2]?.length) as any
+    : [];
   async function add(e: FormEvent) {
     e.preventDefault();
     setError("");
+    setBusy(true);
     try {
       await api(`/activities/${a.id}/messages`, {
         method: "POST",
-        body: JSON.stringify({ ...f, send: true }),
+        body: JSON.stringify({
+          ...f,
+          send: true,
+          attachments: chosen.map((key) => {
+            const [kind, ...rest] = key.split(":");
+            return { kind, id: rest.join(":") };
+          }),
+        }),
       });
       setF({ ...f, body: "" });
+      setChosen([]);
       reload();
     } catch (e: any) {
       setError(e.message);
+    } finally {
+      setBusy(false);
     }
   }
   return (
@@ -4410,6 +4440,35 @@ function MessagesEmail({ a, reload }: { a: Activity; reload: () => void }) {
               onChange={(e) => setF({ ...f, body: e.target.value })}
             />
           </Field>
+          {groups.length > 0 && (
+            <div className="field">
+              <span>Vedhæft</span>
+              <div className="mail-attachments">
+                {groups.map(([kind, title, items]) => (
+                  <div key={kind}>
+                    <small>{title}</small>
+                    {items.map((x: any) => {
+                      const key = `${kind}:${x.id}`;
+                      return (
+                        <label key={key} className="mail-attachment">
+                          <input
+                            type="checkbox"
+                            checked={chosen.includes(key)}
+                            onChange={() => toggle(key)}
+                          />
+                          <span>
+                            {kind === "quote" ? `#${x.id} · ` : ""}
+                            {x.name}
+                            {x.status ? ` (${x.status})` : ""}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
         {error && (
           <div className="error">
@@ -4417,9 +4476,11 @@ function MessagesEmail({ a, reload }: { a: Activity; reload: () => void }) {
             {error}
           </div>
         )}
-        <Button>
+        <Button disabled={busy}>
           <Mail />
-          Send e-mail
+          {chosen.length
+            ? `Send e-mail med ${chosen.length} vedhæftning${chosen.length > 1 ? "er" : ""}`
+            : "Send e-mail"}
         </Button>
       </form>
       <section className="info-card">
@@ -4434,6 +4495,12 @@ function MessagesEmail({ a, reload }: { a: Activity; reload: () => void }) {
                 <div>
                   <b>{m.subject || m.channel}</b>
                   <p>{m.body}</p>
+                  {m.attachments?.length > 0 && (
+                    <p className="mail-attachment-names">
+                      <Paperclip />
+                      {m.attachments.join(", ")}
+                    </p>
+                  )}
                   <small>
                     {m.recipient} · {m.status} · {date(m.created_at)}
                   </small>
