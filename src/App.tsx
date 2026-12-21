@@ -10022,7 +10022,7 @@ function InvoicesWorkflow() {
                         </select>
                       ) : l.line_type}</td>
                       <td>{editingLines ? <input value={l.description || ""} onChange={(e) => setDraftLine(index, "description", e.target.value)} /> : l.description}</td>
-                      <td>{editingLines ? <input type="number" min="0.01" step="0.01" value={l.quantity} onChange={(e) => setDraftLine(index, "quantity", e.target.value)} /> : Number(l.quantity)}</td>
+                      <td>{editingLines ? <input type="number" {...(selected?.invoice_type === "Kreditnota" ? { max: "-0.01" } : { min: "0.01" })} step="0.01" value={l.quantity} onChange={(e) => setDraftLine(index, "quantity", e.target.value)} /> : Number(l.quantity)}</td>
                       <td>{editingLines ? <input type="number" min="0" step="0.01" value={l.unit_price} onChange={(e) => setDraftLine(index, "unit_price", e.target.value)} /> : money.format(l.unit_price)}</td>
                       <td>{editingLines ? <input type="number" min="0" max="100" step="0.01" value={l.vat_rate} onChange={(e) => setDraftLine(index, "vat_rate", e.target.value)} /> : `${Number(l.vat_rate)}%`}</td>
                       <td>

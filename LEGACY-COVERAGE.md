@@ -11,6 +11,7 @@
 > | `Logistics/Packages/PackagesOfTheDay*.aspx`, `FindPackage.aspx` | **Indført** som Logistik › Dagens forsendelser (pr. butik/dato/retning + PDF-afhentningskvittering med underskriftsfelt) og Find pakkeseddel. |
 > | Rapporter og udskrifter (21.12.2026) | Alle syv rapporter under Rapporter laver rigtige PDF'er for den valgte periode (aktivitetsliste, serienummerhistorik, reservedelshistorik, bekræftelsesrapport, faktureringsgrundlag, returdele uden kreditnota, flow og kapacitet). Sagens udskriftsmenu giver servicerapport med/uden priser, kunderapport/kvittering, følgeseddel og label. Udskriv kø giver arbejdslisten som PDF. |
 | Prisoverslag-PDF (21.12.2026) | Designet PDF med kunde/produkt, "Ved accept"- og "Ved afvisning"-sektioner, moms og svarstatus (accepteret/afvist med dato og begrundelse). Hentes internt fra Tilbud-fanen, af partneren i partnerportalen og af kunden fra svarlinket. Kladder vises aldrig udadtil. |
+| e-conomic (21.12.2026) | Gennemgået mod apis.e-conomic.com og REST-skemaerne. Bogføring/afsendelse findes kun i REST-API'et, som vi bruger. Rettet: `sendBy` for EAN skal være "EAN", feltlængder, dansk fakturadato, 429/nedetid giver genforsøg, totalkontrol mod e-conomics moms. Nyt: kreditnotaer overføres og bogføres i e-conomic (negativt antal), når den oprindelige faktura er bogført dér. Testet mod en lokal e-conomic-attrap (`scripts/acceptance/economic.sh`). |
 | E-mail med vedhæftninger (21.12.2026) | Fra sagens Beskeder-fane kan der vedhæftes sagsdokumenter, servicerapport (med/uden priser), kunderapport, følgeseddel, prisoverslag og fakturerede fakturaer som PDF (højst 10 stk./15 MB). Prisoverslag sendes nu altid med PDF vedhæftet. Prisoverslag, fakturaer og priser kræver økonomiadgang. Vedhæftningernes navne gemmes i mailhistorikken. |
 | Overførsler mellem butikker | Lageranmodninger afsendes nu som **undervejs** og kvitteres af modtagerbutikken (difference noteres); afsender kan annullere; "Send varer" direkte fra eget lager. |
 > | `Activity/VanKit2.aspx`, `Logistics/ServiceCar*`, `Warehouse/VanKit*` | **Indført**: servicebil som lager med tilknyttet tekniker, standardantal pr. vare og genopfyldning fra butikken (som overførsel undervejs). |
@@ -124,7 +125,7 @@ Auditsporet registrerer nu oprettelse, redigering, statusskift/lukning, reserved
 
 **Indført:** internt fakturagrundlag med Bill-to-snapshot, betalingsbetingelser, forfaldsdato, sporbare linjer fra arbejde/udleverede dele eller accepteret tilbud, moms/total, kontrolleret statusflow, økonomiconnector-reference, printvisning og kreditnota med negative linjer.
 
-**Mangler/anderledes:** Ship-to og virksomhedsoplysninger på en dedikeret fakturaskabelon; faktisk eksport/bogføring via den valgte økonomiconnector; økonomisystemets endelige fakturanummer; PDF-fil; debitoropslag. Connector-konfigurationen er leverandørneutral og understøtter Navision, Billy, Dinero og andre API-systemer.
+**Indført (e-conomic, gennemgået mod e-conomics API-dokumentation 21.12.2026):** fakturaer og kreditnotaer overføres som kladde til e-conomic (60 min. fortrydelse), bogføres fra CSM og kan sendes via e-mail eller EAN/NemHandel fra e-conomic. Kunder findes på CVR eller oprettes. Totalen kontrolleres mod e-conomic (moms), og rate limit/nedetid giver automatisk genforsøg. Øvrige økonomisystemer (Navision, Billy, Dinero) har kun opsætning, ingen eksport.
 
 ## Rapporter, print og labels
 
@@ -160,7 +161,7 @@ Den nye database indeholder eksempeldata; den gamle produktionshistorik er ikke 
 
 Følgende integrationer eller integrationsafhængige funktioner blev fundet i code-behind:
 
-- økonomisystem: konfigurationen er nu leverandørneutral med Navision, Billy, Dinero og “Anden”; faktisk leverandørspecifik eksport, debitorsøgning, kreditnotaer og bogføring mangler;
+- økonomisystem: e-conomic er fuldt indført (faktura, kreditnota, bogføring, EAN). Navision, Billy, Dinero og “Anden” har kun opsætning – eksport mangler;
 - ScalePoint-afhængige statusvalg, tilbudsregler og workflowopdateringer — **udfaset efter aftale**;
 - Blueline/Fujitsu-regler — **udfaset efter aftale**;
 - automatisk forsikringsmail — **udfaset efter aftale**;

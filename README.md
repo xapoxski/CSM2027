@@ -42,7 +42,9 @@ Nye funktioner ligger i `server/extensions.ts` og `src/Extensions.tsx`, så de e
 
 ## Accepttest
 
-`bash scripts/acceptance/run-all.sh` kører 146+ kontroller mod en kørende **testinstallation** (standard: `http://localhost:8090`). Scriptene opretter testdata – kør dem aldrig mod produktion. Se kommentaren i `run-all.sh` for andre adresser.
+`bash scripts/acceptance/run-all.sh` kører 300+ kontroller mod en kørende **testinstallation** (standard: `http://localhost:8090`). Scriptene opretter testdata – kør dem aldrig mod produktion. Se kommentaren i `run-all.sh` for andre adresser.
+
+**e-conomic uden rigtig aftale:** start den lokale attrap `node scripts/acceptance/economic-mock.mjs 9911`, start CSM med `ECONOMIC_TEST_BASE_URL=http://127.0.0.1:9911 ECONOMIC_QUEUE_INTERVAL_MS=1000` og kør `CSM_ECONOMIC_MOCK=http://127.0.0.1:9911 bash scripts/acceptance/run-all.sh`. Attrappen validerer det, CSM sender, efter e-conomics egne JSON-skemaer. `ECONOMIC_TEST_BASE_URL` ignoreres, når `NODE_ENV=production`. Uden `CSM_ECONOMIC_MOCK` springes e-conomic-testen over.
 
 ## Funktioner
 

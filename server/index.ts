@@ -287,6 +287,9 @@ async function activeStripeConfiguration(requireEnabled = true) {
   };
 }
 function economicBaseUrl(value?: string | null) {
+  // Kun til automatiske tests mod en lokal e-conomic-attrap. Må aldrig sættes i produktion.
+  if (process.env.ECONOMIC_TEST_BASE_URL && process.env.NODE_ENV !== "production")
+    return new URL(process.env.ECONOMIC_TEST_BASE_URL).origin;
   const url = new URL(value || "https://restapi.e-conomic.com");
   if (url.protocol !== "https:" || url.hostname !== "restapi.e-conomic.com")
     throw new Error("e-conomic API-adressen skal være https://restapi.e-conomic.com");
@@ -304,7 +307,24 @@ function economicError(payload: any, fallback: string) {
   }
   return String(payload?.developerHint || payload?.message || payload?.error || fallback).slice(0, 500);
 }
-async function economicRequest(integration: any, path: string, init: RequestInit = {}) {
+class EconomicApiError extends Error {
+  constructor(message: string, public status: number, public retryAfterSeconds: number | null = null) {
+    super(message);
+  }
+}
+// e-conomic REST: sendBy skal være "none", "EAN" eller "Email" (store/små bogstaver tæller).
+function economicSendBy(value: any) {
+  const v = String(value || "none").toLowerCase();
+  return v === "ean" ? "EAN" : v === "email" ? "Email" : "none";
+}
+function economicText(value: any, max: number) {
+  const text = String(value ?? "").trim();
+  return text ? text.slice(0, max) : undefined;
+}
+const economicMoney = (value: any) => Math.round(Number(value || 0) * 100) / 100;
+// Fakturadato i dansk tid (ikke UTC), så en faktura lavet kl. 00.30 får den rigtige dato.
+const economicToday = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Copenhagen" }).format(new Date());
+async function economicRequest(integration: any, path: string, init: RequestInit = {}, meta?: { fromCache?: boolean }) {
   if (!integration?.credential_encrypted || !integration?.agreement_grant_encrypted)
     throw new Error("App Secret Token og Agreement Grant Token skal gemmes først");
   const response = await fetch(`${economicBaseUrl(integration.base_url)}${path.startsWith("/") ? path : `/${path}`}`, {
@@ -320,7 +340,14 @@ async function economicRequest(integration: any, path: string, init: RequestInit
   const raw = await response.text();
   let payload: any = null;
   try { payload = raw ? JSON.parse(raw) : null; } catch { payload = raw; }
-  if (!response.ok) throw new Error(economicError(payload, `e-conomic svarede med HTTP ${response.status}`));
+  if (!response.ok) {
+    const retryAfter = Number(response.headers.get("retry-after"));
+    const message = response.status === 429
+      ? `e-conomic beder om en pause (for mange kald)${Number.isFinite(retryAfter) && retryAfter > 0 ? ` – prøver igen om ${Math.ceil(retryAfter)} sek.` : ""}`
+      : economicError(payload, `e-conomic svarede med HTTP ${response.status}`);
+    throw new EconomicApiError(message, response.status, Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter : null);
+  }
+  if (meta) meta.fromCache = response.headers.get("x-resultfromcache") === "true";
   return payload;
 }
 function economicFilterValue(value: string) {
@@ -351,7 +378,8 @@ async function ensureEconomicCustomer(integration: any, invoice: any) {
     try {
       return await economicRequest(integration, `/customers/${invoice.economic_customer_number}`);
     } catch (error: any) {
-      if (!String(error.message).includes("not found") && !String(error.message).includes("findes ikke")) throw error;
+      // Kunden er slettet i e-conomic: find/opret den igen nedenfor.
+      if (!(error instanceof EconomicApiError && error.status === 404)) throw error;
     }
   }
   const vatNumber = String(invoice.customer_vat_number || invoice.vat_number || "").replace(/\D/g, "");
@@ -372,19 +400,20 @@ async function ensureEconomicCustomer(integration: any, invoice: any) {
     method: "POST",
     headers: { "Idempotency-Key": `csm-customer-${invoice.customer_id || invoice.activity_id}` },
     body: JSON.stringify({
+      // Feltlængder efter e-conomics skema customers.post.schema.json
       currency: "DKK",
       customerGroup: { customerGroupNumber: Number(integration.customer_group_number) },
-      name,
+      name: name.slice(0, 255),
       paymentTerms: { paymentTermsNumber: Number(integration.payment_terms_number) },
       vatZone: { vatZoneNumber: Number(integration.vat_zone_number || 1) },
-      address: invoice.bill_to_street || invoice.street || undefined,
-      zip: invoice.bill_to_postal_code || invoice.postal_code || undefined,
-      city: invoice.bill_to_city || invoice.city || undefined,
-      country: invoice.country || "Danmark",
-      corporateIdentificationNumber: vatNumber || undefined,
-      ean: ean || undefined,
-      email: invoice.customer_email || invoice.email || undefined,
-      mobilePhone: invoice.customer_phone || invoice.phone || undefined,
+      address: economicText(invoice.bill_to_street || invoice.street, 510),
+      zip: economicText(invoice.bill_to_postal_code || invoice.postal_code, 30),
+      city: economicText(invoice.bill_to_city || invoice.city, 50),
+      country: economicText(invoice.country || "Danmark", 50),
+      corporateIdentificationNumber: economicText(vatNumber, 40),
+      ean: /^\d{13}$/.test(ean) ? ean : undefined,
+      email: economicText(invoice.customer_email || invoice.email, 255),
+      mobilePhone: economicText(invoice.customer_phone || invoice.phone, 50),
     }),
   });
   if (invoice.customer_id && created?.customerNumber)
@@ -401,9 +430,9 @@ async function ensureEconomicContact(integration: any, customerNumber: number, i
     method: "POST",
     headers: { "Idempotency-Key": `csm-contact-${invoice.customer_id || invoice.activity_id}` },
     body: JSON.stringify({
-      name,
-      email: invoice.customer_email || invoice.email || undefined,
-      phone: invoice.customer_phone || invoice.phone || undefined,
+      name: name.slice(0, 255),
+      email: economicText(invoice.customer_email || invoice.email, 255),
+      phone: economicText(invoice.customer_phone || invoice.phone, 50),
     }),
   });
 }
@@ -4048,11 +4077,14 @@ app.post(
         economicRequest(x, `/customer-groups/${x.customer_group_number}`),
         economicRequest(x, `/payment-terms/${x.payment_terms_number}`),
         economicRequest(x, `/layouts/${x.layout_number}`),
+        economicRequest(x, `/vat-zones/${Number(x.vat_zone_number || 1)}`),
         economicRequest(x, `/products/${encodeURIComponent(x.service_product_number)}`),
         economicRequest(x, `/products/${encodeURIComponent(x.parts_product_number)}`),
         economicRequest(x, `/products/${encodeURIComponent(x.freight_product_number)}`),
       ]);
-      const accountName = agreement?.companyName || agreement?.name || agreement?.agreementNumber || "e-conomic-aftale";
+      const accountName = agreement?.company?.name || agreement?.agreementNumber || "e-conomic-aftale";
+      if (economicSendBy(x.send_by) === "EAN" && agreement?.canSendElectronicInvoice === false)
+        throw new Error("Aftalen kan ikke sende elektroniske fakturaer (EAN/NemHandel). Vælg en anden afsendelse eller aktivér det i e-conomic.");
       const r = await query("UPDATE accounting_integrations SET status=$1,tenant_id=COALESCE($2,tenant_id),last_tested_at=now(),updated_at=now() WHERE id=$3 RETURNING id,status,tenant_id,last_tested_at", [`Forbundet til ${accountName}`, String(agreement?.agreementNumber || "") || null, x.id]);
       res.json(r.rows[0]);
     } catch (error: any) {
@@ -4377,6 +4409,8 @@ app.patch(
     res.json(r.rows[0]);
   },
 );
+// Overfører en kontrolleret faktura eller kreditnota til e-conomic som fakturakladde (REST: POST /invoices/drafts).
+// e-conomic har ingen særskilt kreditnota: en kreditnota er en faktura med negative linjer (negativt antal).
 async function exportInvoiceToEconomic(invoiceId: number, actorId?: number | null) {
   const invoice = (
     await query(
@@ -4384,82 +4418,114 @@ async function exportInvoiceToEconomic(invoiceId: number, actorId?: number | nul
            a.customer_email,a.customer_phone,a.contact_name,a.street,a.postal_code,a.city,a.serial_number,a.task,
            c.name customer_name,c.vat_number,c.contact_name customer_contact_name,c.email,c.phone,c.street customer_street,c.postal_code customer_postal_code,
            c.city customer_city,c.country,c.economic_customer_number,
+           p.invoice_number parent_invoice_number,p.external_invoice_id parent_external_invoice_id,p.accounting_status parent_accounting_status,
            COALESCE((SELECT json_agg(l ORDER BY l.id) FROM invoice_lines l WHERE l.invoice_id=i.id),'[]'::json) lines
-           FROM invoices i JOIN activities a ON a.id=i.activity_id LEFT JOIN customers c ON c.id=a.customer_id WHERE i.id=$1`,
+           FROM invoices i JOIN activities a ON a.id=i.activity_id LEFT JOIN customers c ON c.id=a.customer_id
+           LEFT JOIN invoices p ON p.id=i.parent_invoice_id WHERE i.id=$1`,
           [invoiceId],
         )
   ).rows[0];
   if (!invoice) throw new Error("Fakturaen findes ikke");
-  if (invoice.invoice_type !== "Faktura") throw new Error("Kreditnotaer overføres endnu ikke automatisk til e-conomic");
+  const isCredit = invoice.invoice_type === "Kreditnota";
+  if (!["Faktura", "Kreditnota"].includes(invoice.invoice_type)) throw new Error("Ukendt fakturatype");
   if (invoice.status !== "Kontrolleret") throw new Error("Fakturagrundlaget er genåbnet eller ikke længere kontrolleret");
   if (invoice.external_invoice_id) throw new Error(`Fakturaen er allerede overført til e-conomic som ${invoice.external_invoice_id}`);
+  const lines = (invoice.lines || []).filter((l: any) => Number(l.quantity) !== 0);
+  if (!lines.length) throw new Error("Fakturaen har ingen linjer");
+  if (isCredit ? lines.some((l: any) => Number(l.quantity) * Number(l.unit_price) > 0) : lines.some((l: any) => Number(l.quantity) * Number(l.unit_price) < 0))
+    throw new Error(isCredit ? "En kreditnota må kun have negative linjer" : "En faktura må ikke have negative linjer – brug en kreditnota");
   const integration = await activeEconomicIntegration();
   if (invoice.accounting_integration_id && Number(invoice.accounting_integration_id) !== Number(integration.id))
     throw new Error("Aktiv e-conomic-forbindelse er ændret i nedtællingsperioden");
+  const sendBy = economicSendBy(integration.send_by);
   const customer = await ensureEconomicCustomer(integration, invoice);
   if (!customer?.customerNumber) throw new Error("e-conomic returnerede intet kundenummer");
   const recipientEan = String(invoice.customer_ean_number || "").replace(/\D/g, "");
-  if (integration.send_by === "ean" && !/^\d{13}$/.test(recipientEan))
+  if (sendBy === "EAN" && !/^\d{13}$/.test(recipientEan))
     throw new Error("EAN-afsendelse kræver et gyldigt EAN-nummer på 13 cifre på sagen");
-  const contact = integration.send_by === "ean"
+  const contact = sendBy === "EAN"
     ? await ensureEconomicContact(integration, Number(customer.customerNumber), invoice)
     : null;
   const productNumber = (lineType: string) =>
-    lineType === "Fragt"
+    String(lineType === "Fragt"
       ? integration.freight_product_number
       : ["Reservedel", "Vare", "Del"].includes(lineType)
         ? integration.parts_product_number
-        : integration.service_product_number;
-  const draft = await economicRequest(integration, "/invoices/drafts", {
-        method: "POST",
-        headers: { "Idempotency-Key": `csm-invoice-${invoice.id}-draft` },
-        body: JSON.stringify({
-          date: new Date().toISOString().slice(0, 10),
-          currency: "DKK",
-          customer: { customerNumber: Number(customer.customerNumber) },
-          paymentTerms: { paymentTermsNumber: Number(integration.payment_terms_number) },
-          layout: { layoutNumber: Number(integration.layout_number) },
-          recipient: {
-            name: invoice.bill_to_name || invoice.company_name || invoice.customer_name,
-            address: invoice.bill_to_street || invoice.street || invoice.customer_street || undefined,
-            zip: invoice.bill_to_postal_code || invoice.postal_code || invoice.customer_postal_code || undefined,
-            city: invoice.bill_to_city || invoice.city || invoice.customer_city || undefined,
-            country: invoice.country || "Danmark",
-            vatZone: { vatZoneNumber: Number(integration.vat_zone_number || 1) },
-            ean: recipientEan || undefined,
-            attention: contact?.customerContactNumber
-              ? { customerContactNumber: Number(contact.customerContactNumber) }
-              : undefined,
-          },
-          references: {
-            other: `CSM sag #${invoice.activity_id} · ${invoice.invoice_number}`,
-            customerContact: contact?.customerContactNumber
-              ? { customerContactNumber: Number(contact.customerContactNumber) }
-              : undefined,
-          },
-          notes: {
-            heading: `Reparation · sag #${invoice.activity_id}`,
-            textLine1: String(invoice.serial_number || invoice.task || "").slice(0, 250),
-          },
-          lines: (invoice.lines || []).map((line: any, index: number) => ({
-            lineNumber: index + 1,
-            sortKey: index + 1,
-            product: { productNumber: productNumber(line.line_type) },
-            description: String(line.description || line.line_type).slice(0, 2500),
-            quantity: Number(line.quantity),
-            unitNetPrice: Math.round(Number(line.unit_price) * 100) / 100,
-            discountPercentage: 0,
-          })),
-        }),
-  });
+        : integration.service_product_number).slice(0, 25);
+  const reference = isCredit
+    ? `CSM sag #${invoice.activity_id} · ${invoice.invoice_number} krediterer ${invoice.parent_invoice_number || "faktura"}${invoice.parent_accounting_status === "Bogført i e-conomic" && invoice.parent_external_invoice_id ? ` (e-conomic nr. ${invoice.parent_external_invoice_id})` : ""}`
+    : `CSM sag #${invoice.activity_id} · ${invoice.invoice_number}`;
+  const body = {
+    date: economicToday(),
+    currency: "DKK",
+    customer: { customerNumber: Number(customer.customerNumber) },
+    paymentTerms: { paymentTermsNumber: Number(integration.payment_terms_number) },
+    layout: { layoutNumber: Number(integration.layout_number) },
+    recipient: {
+      name: String(invoice.bill_to_name || invoice.company_name || invoice.customer_name || customer.name || "Kunde").slice(0, 250),
+      address: economicText(invoice.bill_to_street || invoice.street || invoice.customer_street, 250),
+      zip: economicText(invoice.bill_to_postal_code || invoice.postal_code || invoice.customer_postal_code, 50),
+      city: economicText(invoice.bill_to_city || invoice.city || invoice.customer_city, 250),
+      country: economicText(invoice.country || "Danmark", 50),
+      vatZone: { vatZoneNumber: Number(integration.vat_zone_number || 1) },
+      ean: recipientEan && /^\d{13}$/.test(recipientEan) ? recipientEan : undefined,
+      nemHandelType: sendBy === "EAN" ? "ean" : undefined,
+      attention: contact?.customerContactNumber
+        ? { customerContactNumber: Number(contact.customerContactNumber) }
+        : undefined,
+    },
+    references: {
+      other: reference.slice(0, 250),
+      customerContact: contact?.customerContactNumber
+        ? { customerContactNumber: Number(contact.customerContactNumber) }
+        : undefined,
+    },
+    notes: {
+      heading: `${isCredit ? "Kreditnota" : "Reparation"} · sag #${invoice.activity_id}`.slice(0, 250),
+      textLine1: economicText(isCredit ? `${invoice.note || `Kreditering af ${invoice.parent_invoice_number || "faktura"}`}${invoice.serial_number ? ` · ${invoice.serial_number}` : ""}` : invoice.serial_number || invoice.task, 1000),
+    },
+    lines: lines.map((line: any, index: number) => ({
+      lineNumber: index + 1,
+      sortKey: index + 1,
+      product: { productNumber: productNumber(line.line_type) },
+      description: String(line.description || line.line_type).slice(0, 2500),
+      // Kreditnota: negativt antal og positiv stykpris – sådan bogfører e-conomic en kreditnota.
+      quantity: economicMoney(line.quantity),
+      unitNetPrice: economicMoney(Math.abs(Number(line.unit_price))) * (Number(line.unit_price) < 0 ? -1 : 1),
+      discountPercentage: 0,
+    })),
+  };
+  // Samme indhold → samme nøgle, så et genforsøg efter netværksfejl ikke laver en dobbelt kladde.
+  const idemBase = `csm-${isCredit ? "credit" : "invoice"}-${invoice.id}-draft-${crypto.createHash("sha256").update(JSON.stringify(body)).digest("hex").slice(0, 16)}`;
+  const createDraft = async (key: string) => {
+    const meta: { fromCache?: boolean } = {};
+    const created = await economicRequest(integration, "/invoices/drafts", { method: "POST", headers: { "Idempotency-Key": key }, body: JSON.stringify(body) }, meta);
+    return { created, fromCache: !!meta.fromCache };
+  };
+  let { created: draft, fromCache } = await createDraft(idemBase);
+  if (fromCache && draft?.draftInvoiceNumber) {
+    // e-conomic genbruger svaret i en time. Er kladden slettet i mellemtiden, laves en ny.
+    try {
+      await economicRequest(integration, `/invoices/drafts/${Number(draft.draftInvoiceNumber)}`);
+    } catch (error: any) {
+      if (!(error instanceof EconomicApiError && error.status === 404)) throw error;
+      ({ created: draft } = await createDraft(`${idemBase}-${Date.now()}`));
+    }
+  }
   if (!draft?.draftInvoiceNumber) throw new Error("e-conomic returnerede intet kladdenummer");
+  // Momsen beregnes i e-conomic ud fra varenes varegruppe og momszonen. Passer totalen ikke med CSM, slettes kladden igen.
+  const expected = economicMoney(invoice.total), actual = economicMoney(draft.grossAmount);
+  if (draft.grossAmount != null && Math.abs(expected - actual) > 0.05 + 0.01 * lines.length) {
+    try { await economicRequest(integration, `/invoices/drafts/${Number(draft.draftInvoiceNumber)}`, { method: "DELETE" }); } catch {}
+    throw new Error(`Totalen i e-conomic (${actual.toFixed(2)} kr.) passer ikke med CSM (${expected.toFixed(2)} kr.). Kontrollér momsen på varenumrene/varegrupperne og momszonen i e-conomic. Kladden er slettet igen.`);
+  }
   const updated = await query(
     "UPDATE invoices SET accounting_integration_id=$1,accounting_status='Kladde i e-conomic',external_invoice_id=$2,economic_transfer_scheduled_at=NULL,economic_transfer_error=NULL,updated_at=now() WHERE id=$3 RETURNING *",
     [integration.id, String(draft.draftInvoiceNumber), invoice.id],
   );
   await query(
     "INSERT INTO activity_events(activity_id,type,title,body,metadata,created_by) VALUES($1,'invoice',$2,$3,$4,$5)",
-    [invoice.activity_id, `Fakturakladde oprettet i e-conomic · ${draft.draftInvoiceNumber}`, invoice.invoice_number, JSON.stringify({ invoice_id: invoice.id, economic_draft_number: draft.draftInvoiceNumber }), actorId || null],
+    [invoice.activity_id, `${isCredit ? "Kreditnotakladde" : "Fakturakladde"} oprettet i e-conomic · ${draft.draftInvoiceNumber}`, invoice.invoice_number, JSON.stringify({ invoice_id: invoice.id, economic_draft_number: draft.draftInvoiceNumber }), actorId || null],
   );
   return updated.rows[0];
 }
@@ -4471,7 +4537,6 @@ app.post(
     try {
       const invoice = (await query("SELECT * FROM invoices WHERE id=$1", [Number(req.params.id)])).rows[0];
       if (!invoice) return res.status(404).json({ error: "Fakturaen findes ikke" });
-      if (invoice.invoice_type !== "Faktura") return res.status(400).json({ error: "Kreditnotaer overføres endnu ikke automatisk til e-conomic" });
       if (invoice.status !== "Kontrolleret") return res.status(400).json({ error: "Fakturagrundlaget skal være kontrolleret før overførsel" });
       if (invoice.external_invoice_id) return res.status(409).json({ error: `Fakturaen er allerede overført til e-conomic som ${invoice.external_invoice_id}` });
       if (invoice.accounting_status === "Planlagt til e-conomic" && invoice.economic_transfer_scheduled_at)
@@ -4526,7 +4591,7 @@ app.put(
       unit_price: Number(line.unit_price),
       vat_rate: Number(line.vat_rate),
     }));
-    if (normalized.some((line: any) => !line.description || !Number.isFinite(line.quantity) || line.quantity <= 0 || !Number.isFinite(line.unit_price) || line.unit_price < 0 || !Number.isFinite(line.vat_rate) || line.vat_rate < 0 || line.vat_rate > 100))
+    if (normalized.some((line: any) => !line.description || !Number.isFinite(line.quantity) || line.quantity === 0 || !Number.isFinite(line.unit_price) || line.unit_price < 0 || !Number.isFinite(line.vat_rate) || line.vat_rate < 0 || line.vat_rate > 100))
       return res.status(400).json({ error: "Kontrollér beskrivelse, antal, pris og moms på alle linjer" });
     const client = await pool.connect();
     try {
@@ -4535,6 +4600,8 @@ app.put(
       if (!invoice) throw new Error("Fakturaen findes ikke");
       if (invoice.status !== "Kladde" || invoice.external_invoice_id || invoice.economic_transfer_scheduled_at)
         throw new Error("Kun en genåbnet kladde uden aktiv nedtælling kan rettes");
+      if (invoice.invoice_type === "Kreditnota" ? normalized.some((l: any) => l.quantity > 0) : normalized.some((l: any) => l.quantity < 0))
+        throw new Error(invoice.invoice_type === "Kreditnota" ? "En kreditnota skal have negativt antal på alle linjer" : "Antal skal være større end 0");
       await client.query("DELETE FROM invoice_lines WHERE invoice_id=$1", [invoice.id]);
       for (const line of normalized)
         await client.query(
@@ -4586,17 +4653,18 @@ app.post(
             draftInvoiceNumber: draftNumber,
             self: `${economicBaseUrl(integration.base_url)}/invoices/drafts/${draftNumber}`,
           },
-          sendBy: integration.send_by || "none",
+          sendBy: economicSendBy(integration.send_by),
         }),
       });
-      const bookedNumber = booked?.bookedInvoiceNumber || draftNumber;
+      if (!booked?.bookedInvoiceNumber) throw new Error("e-conomic returnerede intet fakturanummer");
+      const bookedNumber = booked.bookedInvoiceNumber;
       const updated = await query(
         "UPDATE invoices SET status='Faktureret',accounting_status='Bogført i e-conomic',external_invoice_id=$1,controlled_by=COALESCE(controlled_by,$2),invoiced_at=now(),updated_at=now() WHERE id=$3 RETURNING *",
         [String(bookedNumber), req.user!.id, invoice.id],
       );
       await query(
         "INSERT INTO activity_events(activity_id,type,title,body,metadata,created_by) VALUES($1,'invoice',$2,$3,$4,$5)",
-        [invoice.activity_id, `Faktura bogført i e-conomic · ${bookedNumber}`, integration.send_by === "none" ? "Bogført uden automatisk afsendelse" : `Bogført og sendt via ${integration.send_by}`, JSON.stringify({ invoice_id: invoice.id, economic_invoice_number: bookedNumber, send_by: integration.send_by }), req.user!.id],
+        [invoice.activity_id, `${invoice.invoice_type === "Kreditnota" ? "Kreditnota" : "Faktura"} bogført i e-conomic · ${bookedNumber}`, economicSendBy(integration.send_by) === "none" ? "Bogført uden automatisk afsendelse" : `Bogført og sendt via ${integration.send_by}`, JSON.stringify({ invoice_id: invoice.id, economic_invoice_number: bookedNumber, send_by: integration.send_by }), req.user!.id],
       );
       res.json(updated.rows[0]);
     } catch (error: any) {
@@ -4637,8 +4705,11 @@ app.post(
         ),
         id = seq.rows[0].id,
         number = `K-${new Date().getFullYear()}-${String(id).padStart(5, "0")}`;
+      // Er den oprindelige faktura bogført i e-conomic, skal kreditnotaen også derind:
+      // den oprettes som kontrolleret og sendes til e-conomic på samme måde som en faktura (kladde → bogfør).
+      const viaEconomic = original.accounting_status === "Bogført i e-conomic";
       const credit = await client.query(
-        "INSERT INTO invoices(id,invoice_number,activity_id,labor_hours,labor_rate,parts_total,subtotal,vat_rate,total,status,note,created_by,accounting_integration_id,invoice_type,parent_invoice_id,due_date,payment_terms,bill_to_name,bill_to_street,bill_to_postal_code,bill_to_city,invoiced_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'Faktureret',$10,$11,$12,'Kreditnota',$13,CURRENT_DATE,$14,$15,$16,$17,$18,now()) RETURNING *",
+        `INSERT INTO invoices(id,invoice_number,activity_id,labor_hours,labor_rate,parts_total,subtotal,vat_rate,total,status,note,created_by,accounting_integration_id,invoice_type,parent_invoice_id,due_date,payment_terms,bill_to_name,bill_to_street,bill_to_postal_code,bill_to_city,invoiced_at,controlled_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,${viaEconomic ? "'Kontrolleret'" : "'Faktureret'"},$10,$11,$12,'Kreditnota',$13,CURRENT_DATE,$14,$15,$16,$17,$18,${viaEconomic ? "NULL" : "now()"},$11) RETURNING *`,
         [
           id,
           number,
@@ -4673,7 +4744,7 @@ app.post(
         [
           original.activity_id,
           `Kreditnota oprettet · ${number}`,
-          req.body.note || `Krediterer ${original.invoice_number}`,
+          (req.body.note || `Krediterer ${original.invoice_number}`) + (viaEconomic ? " · send kreditnotaen til e-conomic fra fakturalisten" : ""),
           JSON.stringify({ invoice_id: id, parent_invoice_id: original.id }),
           req.user!.id,
         ],
@@ -7287,6 +7358,15 @@ async function processEconomicTransferQueue() {
         await exportInvoiceToEconomic(Number(queued.id), queued.created_by || null);
       } catch (error: any) {
         const errorMessage = String(error.message || error).slice(0, 1000);
+        if (error instanceof EconomicApiError && (error.status === 429 || error.status >= 500)) {
+          // Midlertidig fejl i e-conomic (for mange kald eller nedetid): prøv igen senere i stedet for at fejle.
+          const waitSeconds = Math.min(3600, Math.max(60, error.retryAfterSeconds || 300));
+          await query(
+            "UPDATE invoices SET accounting_status='Planlagt til e-conomic',economic_transfer_scheduled_at=now()+$1*interval '1 second',economic_transfer_error=$2,updated_at=now() WHERE id=$3 AND external_invoice_id IS NULL",
+            [waitSeconds, errorMessage, queued.id],
+          );
+          continue;
+        }
         await query(
           "UPDATE invoices SET accounting_status='Overførsel fejlede',economic_transfer_scheduled_at=NULL,economic_transfer_error=$1,updated_at=now() WHERE id=$2 AND external_invoice_id IS NULL",
           [errorMessage, queued.id],
@@ -7316,7 +7396,7 @@ initializeDatabase()
       console.log(`FixPhone CSM kører på http://localhost:${port}`),
     );
     void processEconomicTransferQueue();
-    const economicQueueTimer = setInterval(() => void processEconomicTransferQueue(), 30_000);
+    const economicQueueTimer = setInterval(() => void processEconomicTransferQueue(), process.env.NODE_ENV !== "production" && Number(process.env.ECONOMIC_QUEUE_INTERVAL_MS) > 0 ? Number(process.env.ECONOMIC_QUEUE_INTERVAL_MS) : 30_000);
     economicQueueTimer.unref();
   })
   .catch((error) => {

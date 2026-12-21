@@ -9,7 +9,7 @@
 # Kræver: bash, curl, jq
 cd "$(dirname "$0")"
 total_ok=0; total_fail=0
-for t in partner company logistics transfer cases flows bulletins vankit saved supplier-returns store-scope profiles worklist quote-pdf no-insurance mail-attachments; do
+for t in partner company logistics transfer cases flows bulletins vankit saved supplier-returns store-scope profiles worklist quote-pdf no-insurance mail-attachments economic; do
   out=$(bash ./$t.sh 2>&1)
   line=$(echo "$out" | grep -E "^RESULTAT" | tail -1)
   printf "%-17s %s\n" "$t" "${line:-(intet resultat – se output nedenfor)}"
