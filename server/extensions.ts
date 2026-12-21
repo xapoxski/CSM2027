@@ -4,6 +4,7 @@ import type { Express } from "express";
 import { pool, query, passwordHash, passwordValid } from "./db.js";
 import { requireAuth, requirePermission, sessionDigest } from "./auth.js";
 import { andStoreScope, storeScopeSql } from "./store-scope.js";
+import { operationsSettings } from "./operations.js";
 
 // ---------------------------------------------------------------------------
 // Firmaoplysninger
@@ -322,7 +323,8 @@ export function registerExtensionRoutes(app: Express, helpers: PdfHelpers) {
     res.status(204).end();
   });
 
-  // Dubletadvarsel ved oprettelse: åbne sager og sager lukket inden for 90 dage med samme serienr./IMEI
+  // Dubletadvarsel ved oprettelse: åbne sager og sager lukket inden for reklamationsperioden (mindst 90 dage) med samme serienr./IMEI.
+  // within_warranty = lukket inden for reklamationsperioden (Indstillinger › Drift) → foreslå Garanti/Reklamation.
   app.get("/api/activities-serial-check", requireAuth, async (req, res) => {
     const serial = String(req.query.serial || "").replace(/[\s-]/g, "").toUpperCase();
     if (serial.length < 5) return res.json({ open: [], recent: [] });
@@ -330,17 +332,18 @@ export function registerExtensionRoutes(app: Express, helpers: PdfHelpers) {
     const r = await query(
       `SELECT a.id,a.status,a.closed,a.closed_at,a.created_at,a.vendor,a.product,a.close_code,
               COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Ukendt kunde') customer_name,
-              st.name store_name, (${storeScopeSql(req.user) || "true"}) visible
+              st.name store_name, (${storeScopeSql(req.user) || "true"}) visible,
+              (a.closed AND a.closed_at > now() - make_interval(months=>$2)) within_warranty
        FROM activities a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN stores st ON st.id=COALESCE(a.store_id,a.intake_store_id)
        WHERE upper(regexp_replace(COALESCE(a.serial_number,''),'[\\s-]','','g'))=$1
-         AND (NOT a.closed OR a.closed_at > now() - interval '90 days')
+         AND (NOT a.closed OR a.closed_at > now() - GREATEST(interval '90 days', make_interval(months=>$2)))
        ORDER BY a.closed, a.created_at DESC LIMIT 20`,
-      [serial],
+      [serial, operationsSettings().warranty_months],
     );
     const rows = r.rows.map((x: any) =>
-      x.visible ? x : { id: null, other_store: true, store_name: x.store_name || "anden butik", status: x.status, closed: x.closed, closed_at: x.closed_at, vendor: x.vendor, product: x.product },
+      x.visible ? x : { id: null, other_store: true, store_name: x.store_name || "anden butik", status: x.status, closed: x.closed, closed_at: x.closed_at, vendor: x.vendor, product: x.product, within_warranty: x.within_warranty },
     );
-    res.json({ open: rows.filter((x: any) => !x.closed), recent: rows.filter((x: any) => x.closed) });
+    res.json({ open: rows.filter((x: any) => !x.closed), recent: rows.filter((x: any) => x.closed), warranty_months: operationsSettings().warranty_months });
   });
 }
 

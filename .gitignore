@@ -12,3 +12,4 @@ tmp/
 !server/schema.sql
 *.dump
 *.bak
+backups/

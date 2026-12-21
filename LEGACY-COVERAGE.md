@@ -11,6 +11,7 @@
 > | `Logistics/Packages/PackagesOfTheDay*.aspx`, `FindPackage.aspx` | **Indført** som Logistik › Dagens forsendelser (pr. butik/dato/retning + PDF-afhentningskvittering med underskriftsfelt) og Find pakkeseddel. |
 > | Rapporter og udskrifter (21.12.2026) | Alle syv rapporter under Rapporter laver rigtige PDF'er for den valgte periode (aktivitetsliste, serienummerhistorik, reservedelshistorik, bekræftelsesrapport, faktureringsgrundlag, returdele uden kreditnota, flow og kapacitet). Sagens udskriftsmenu giver servicerapport med/uden priser, kunderapport/kvittering, følgeseddel og label. Udskriv kø giver arbejdslisten som PDF. |
 | Prisoverslag-PDF (21.12.2026) | Designet PDF med kunde/produkt, "Ved accept"- og "Ved afvisning"-sektioner, moms og svarstatus (accepteret/afvist med dato og begrundelse). Hentes internt fra Tilbud-fanen, af partneren i partnerportalen og af kunden fra svarlinket. Kladder vises aldrig udadtil. |
+| Drift (21.12.2026) | Nyt ud over det gamle system: kundernes statusside `/status` (gammel Track.aspx), automatisk natlig backup med status i Indstillinger, advarsler om sager der står stille (overblik + daglig mail), reklamationsforslag på samme IMEI inden for en reklamationsperiode, afsendernavn/svaradresse pr. partner, mailskabeloner til manuelle mails. Forberedt: tofaktor-login og SMS (GatewayAPI). |
 | Tilbehørslabels og mail (21.12.2026) | Udskriv › Tilbehørslabels laver én label pr. stykke medfølgende tilbehør med sagsnr. og stregkode. Mails fra sagen kan have Cc/Bcc og kan sendes igen (vedhæftninger dannes på ny); fejl fra mailserveren vises på mailen. |
 | e-conomic (21.12.2026) | Gennemgået mod apis.e-conomic.com og REST-skemaerne. Bogføring/afsendelse findes kun i REST-API'et, som vi bruger. Rettet: `sendBy` for EAN skal være "EAN", feltlængder, dansk fakturadato, 429/nedetid giver genforsøg, totalkontrol mod e-conomics moms. Nyt: kreditnotaer overføres og bogføres i e-conomic (negativt antal), når den oprindelige faktura er bogført dér. Testet mod en lokal e-conomic-attrap (`scripts/acceptance/economic.sh`). |
 | E-mail med vedhæftninger (21.12.2026) | Fra sagens Beskeder-fane kan der vedhæftes sagsdokumenter, servicerapport (med/uden priser), kunderapport, følgeseddel, prisoverslag og fakturerede fakturaer som PDF (højst 10 stk./15 MB). Prisoverslag sendes nu altid med PDF vedhæftet. Prisoverslag, fakturaer og priser kræver økonomiadgang. Vedhæftningernes navne gemmes i mailhistorikken. |
@@ -120,7 +121,7 @@ Auditsporet registrerer nu oprettelse, redigering, statusskift/lukning, reserved
 
 **Indført:** kundemail med modtager, emne, tekst, historik og SMTP-afsendelse. SMTP-vært, port, kryptering, login, krypteret adgangskode, afsender og svaradresse konfigureres af administrator og kan forbindelsestestes.
 
-**Indført (dec. 2026):** flere modtagere, Cc/Bcc, vedhæftninger (dokumenter, rapporter, prisoverslag, fakturaer) og gensendelse med fejlbesked, hvis mailserveren fejler. **Mangler:** fra-adresse pr. partner; skabeloner og sprogvalg ved manuelle mails. SMS er bevidst ikke en aktiv kundekanal.
+**Indført (dec. 2026):** flere modtagere, Cc/Bcc, vedhæftninger (dokumenter, rapporter, prisoverslag, fakturaer) og gensendelse med fejlbesked, hvis mailserveren fejler. **Indført (21.12.2026):** afsendernavn og svaradresse pr. partner; skabeloner ved manuelle mails. **Mangler:** sprogvalg. SMS er bevidst ikke en aktiv kundekanal.
 
 ## Fakturering
 
@@ -186,7 +187,7 @@ FSC, Adler, Blueline/Fujitsu-regler, ScalePoint-statusintegration og automatisk 
 | 3 | `Activity/Customer.aspx` | **Delvist** | Navision-debitor, opret/vælg/fjern og faktureringskunde på sag. |
 | 4 | `Activity/CustomerSearch.aspx` | **Delvist** | Navision-søgning på kundenr./navn og valg til aktivitet; ny løsning søger kun lokale kunder. |
 | 5 | `Activity/Documents.aspx` | **Delvist** | Liste, hent, slet og omdøb fra aktive/gamle scanningsmapper. |
-| 6 | `Activity/Email.aspx` | **Indført** | Rigtig afsendelse, Til/Cc/Bcc med validering, vedhæftninger inkl. tilbud og gensendelse. Fra-adresse pr. partner mangler. |
+| 6 | `Activity/Email.aspx` | **Indført** | Rigtig afsendelse, Til/Cc/Bcc med validering, vedhæftninger inkl. tilbud og gensendelse. Afsendernavn/svaradresse pr. partner og skabeloner er indført. |
 | 7 | `Activity/FscWcmParts.aspx` | **Udfaset/erstattet** | Eksternt FSC-katalog udfaset; lokale katalogordrer, DOA/WPIB og erstatningsbestilling er indført. |
 | 8 | `Activity/Links.aspx` | **Indført (kerne)** | Pakkesporing og “Kopiér sag”. |
 | 9 | `Activity/PartOrder.aspx` | **Indført (kerne)** | Ordrenummer, reference, bestilling, annullering, genbestilling og statusspor. |

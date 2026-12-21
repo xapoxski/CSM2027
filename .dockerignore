@@ -5,3 +5,4 @@ server-dist
 .env
 data
 *.log
+backups

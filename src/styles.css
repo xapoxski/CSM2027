@@ -203,3 +203,31 @@ tr.vankit-low td:nth-child(2){color:#b45309;font-weight:700}
 .message-list .error-text{display:block;color:#b42318;font-size:12px}
 .messages-grid > section.info-card{padding:20px 22px}
 .message-list .link-button{display:block;font-size:12px;margin-top:4px}
+.partner-mail-identity{display:grid;gap:6px;min-width:220px}
+.partner-mail-identity span{display:flex;gap:6px}
+td .link-button{display:block;font-size:12px;margin-top:4px}
+/* Drift: sager der står stille, reklamation, backup */
+.stale-cases{margin-bottom:18px;border-left:4px solid #f59e0b}
+.stale-cases h2{display:flex;align-items:center;gap:8px}.stale-cases h2 svg{color:#d97706;width:20px;height:20px}
+.stale-tabs{display:flex;flex-wrap:wrap;gap:8px;padding:0 22px 12px}
+.stale-tabs button{border:1px solid #dce4ed;background:#fff;border-radius:999px;padding:6px 12px;font-size:13px;cursor:pointer;color:#34506d}
+.stale-tabs button b{margin-left:4px}.stale-tabs button.active{background:#102a43;color:#fff;border-color:#102a43}
+.stale-tabs button:disabled{opacity:.45;cursor:default}
+.stale-cases tr.clickable{cursor:pointer}.stale-cases tr.clickable:hover{background:#f6f9fb}
+.stale-cases td small{display:block;color:#607086}.danger-text{color:#b42318}
+.warranty-banner{display:flex;gap:12px;align-items:flex-start;padding:12px 14px;margin-bottom:14px;border-radius:12px;background:#fff7e6;border:1px solid #f5d08a;color:#5c3d00}
+.warranty-banner.linked{background:#eef6ff;border-color:#b6d4f5;color:#123a63}
+.warranty-banner svg{flex:none;width:20px;height:20px;margin-top:2px}
+.warranty-banner b{display:block}.warranty-banner small{display:block;margin:2px 0 4px}
+.warranty-banner .link-button{display:block;font-size:13px;margin-top:2px}
+.duplicate-warning .warranty-button{justify-self:start;margin-top:6px}
+.warranty-chosen{display:flex;align-items:center;gap:8px;margin-top:6px;font-weight:600;color:#166534}.warranty-chosen svg{width:16px;height:16px}
+.operations-settings form{padding:0 22px 18px}
+.operations-settings .muted{font-size:13px;margin:8px 0}
+.backup-status{display:flex;gap:12px;align-items:flex-start;margin:0 22px 14px;padding:12px 14px;border-radius:12px;background:#f4f8fa;border:1px solid #dce4ed}
+.backup-status svg{flex:none;width:20px;height:20px;color:#607086;margin-top:2px}
+.backup-status.good{background:#effaf3;border-color:#b7e4c7}.backup-status.good svg{color:#168263}
+.backup-status.bad{background:#fff3f1;border-color:#f3c0b8}.backup-status.bad svg{color:#c45252}
+.backup-status b{display:block}.backup-status small{display:block;color:#34506d}
+.check-line{display:flex;align-items:center;gap:8px;font-size:14px}.check-line input{width:auto}
+.operations-settings form>p.muted,.operations-settings form>.mail-actions,.operations-settings form>.error,.operations-settings form>.success-note{margin-left:24px;margin-right:24px}

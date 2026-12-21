@@ -55,6 +55,7 @@ import PosPage from "./PosPage";
 import { SupplierReturnsPanel } from "./SupplierReturns";
 import { ProfileSettings, UserPermissionsDialog } from "./Profiles";
 import { ActivityPrintMenu, WorklistDialog } from "./Printing";
+import { PublicCaseStatusPage, StaleCasesCard, WarrantyBanner, MessageTemplatePicker, OperationsSettingsCard, SmsSettingsCard } from "./Operations";
 import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, TroubleshootingPanel, TroubleshootingSettings, BulletinBoard, BulletinSettings, VanKitPanel, SavedSearches, ChangePasswordDialog, companyNameSync } from "./Extensions";
 import { PartnerPortalPage, PublicIntakePage, PublicPhotoUploadPage, PublicQuoteResponsePage } from "./ExternalPortals";
 
@@ -741,6 +742,7 @@ function Dashboard({
         ))}
       </div>
       <BulletinBoard />
+      <StaleCasesCard openActivity={openActivity} />
       <div className="dashboard-grid">
         <section className="card recent">
           <div className="card-head">
@@ -1916,7 +1918,18 @@ function NewActivityModern({
                   }))
                 }
               />
-              <SerialDuplicateWarning serial={form.serial_number || ""} />
+              <SerialDuplicateWarning
+                serial={form.serial_number || ""}
+                warrantyParentId={form.warranty_parent_activity_id}
+                onWarranty={(parentId) =>
+                  setForm((f: any) => ({
+                    ...f,
+                    warranty_parent_activity_id: parentId || null,
+                    payment_type: parentId ? "Garanti/Reklamation" : f.payment_type,
+                    payment_method: parentId ? "" : f.payment_method,
+                  }))
+                }
+              />
               <Field label="Konfiguration">
                 <input
                   value={form.configuration || ""}
@@ -2793,6 +2806,7 @@ function Overview({ a }: { a: Activity }) {
   return (
     <div className="detail-grid">
       <section className="detail-main">
+        <WarrantyBanner activityId={a.id} />
         <article className="info-card hero-info">
           <div>
             <span className="kicker">PRODUKT</span>
@@ -4466,6 +4480,7 @@ function MessagesEmail({ a, reload }: { a: Activity; reload: () => void }) {
               + Tilføj Cc/Bcc
             </button>
           )}
+          <MessageTemplatePicker activityId={a.id} onPick={(t) => setF({ ...f, subject: t.subject || f.subject, body: t.body })} />
           <Field label="Emne">
             <input
               value={f.subject}
@@ -10652,25 +10667,7 @@ function EmailSettings() {
             <Button>Gem mailserver</Button>
           </div>
         </form>
-        <article className="future-channel">
-          <div className="channel-head">
-            <span>
-              <MessageSquare />
-            </span>
-            <div>
-              <h3>SMS-gateway</h3>
-              <p>Reserveret til fremtidig integration</p>
-            </div>
-            <Badge>Fremtidig</Badge>
-          </div>
-          <p>
-            Ingen SMS-funktioner er aktive. Denne plads kan senere kobles til
-            eksempelvis en dansk SMS-udbyder uden at ændre e-mailflowet.
-          </p>
-          <Button kind="secondary" disabled>
-            Konfigurér SMS-gateway
-          </Button>
-        </article>
+        <SmsSettingsCard />
       </div>
     </section>
   );
@@ -10678,7 +10675,7 @@ function EmailSettings() {
 
 function CommunicationTemplateSettings(){
   const triggers=[
-    ["ONLINE_CREATED","Oprettet online/af partner"],["STORE_RECEIVED","Modtaget eller indskrevet i butik"],["PART_ORDERED","Reservedel bestilt"],["CUSTOMER_CONTACT_REQUIRED","Kunden skal kontakte butikken"],["READY_FOR_PICKUP","Klar til afhentning"],["READY_FOR_PAYMENT","Klar til betaling"],["CLOSED","Sag afsluttet"],
+    ["ONLINE_CREATED","Oprettet online/af partner"],["STORE_RECEIVED","Modtaget eller indskrevet i butik"],["PART_ORDERED","Reservedel bestilt"],["CUSTOMER_CONTACT_REQUIRED","Kunden skal kontakte butikken"],["READY_FOR_PICKUP","Klar til afhentning"],["READY_FOR_PAYMENT","Klar til betaling"],["CLOSED","Sag afsluttet"],["MANUAL","Manuel – vælges når man skriver en mail fra sagen"],
   ];
   const blank={name:"",channel:"E-mail",subject:"",body:"",trigger_events:[] as string[],source_types:["Alle"],active:true};
   const [items,setItems]=useState<any[]>([]),[f,setF]=useState<any>(blank),[editing,setEditing]=useState<number>(),[error,setError]=useState(""),[notice,setNotice]=useState("");
@@ -10688,7 +10685,7 @@ function CommunicationTemplateSettings(){
   function edit(t:any){setEditing(t.id);setF({...t,trigger_events:t.trigger_events||[],source_types:t.source_types||["Alle"]});setNotice("");setError("")}
   return <section className="card communication-template-settings"><div className="card-head"><div><h2>Automatiske beskedskabeloner</h2><p>Vælg tekst, kanal og præcis hvilke hændelser der må udløse beskeden. Hver regel sendes højst én gang pr. sag og hændelse.</p></div><MessageSquare/></div>
     <form onSubmit={save} className="communication-template-form"><div className="form-grid"><Field label="Skabelonnavn"><input required value={f.name} onChange={e=>setF({...f,name:e.target.value})} placeholder="Fx Enhed modtaget"/></Field><Field label="Kanal"><select value={f.channel} onChange={e=>setF({...f,channel:e.target.value})}><option>E-mail</option><option>SMS</option></select></Field>{f.channel==="E-mail"&&<Field label="E-mailemne" wide><input required value={f.subject||""} onChange={e=>setF({...f,subject:e.target.value})} placeholder="Vi har modtaget din {{produkt}} · sag {{sagsnr}}"/></Field>}<Field label="Beskedtekst" wide><textarea required rows={6} value={f.body} onChange={e=>setF({...f,body:e.target.value})} placeholder="Hej {{kunde}} ..."/></Field></div>
-      <div className="template-placeholder-help"><b>Felter i teksten</b><code>{"{{kunde}}"}</code><code>{"{{produkt}}"}</code><code>{"{{sagsnr}}"}</code><code>{"{{status}}"}</code><code>{"{{butik}}"}</code><code>{"{{serienummer}}"}</code><code>{"{{tracking}}"}</code></div>
+      <div className="template-placeholder-help"><b>Felter i teksten</b><code>{"{{kunde}}"}</code><code>{"{{produkt}}"}</code><code>{"{{sagsnr}}"}</code><code>{"{{status}}"}</code><code>{"{{butik}}"}</code><code>{"{{serienummer}}"}</code><code>{"{{tracking}}"}</code><code>{"{{statuslink}}"}</code><code>{"{{firma}}"}</code></div>
       <div className="template-rule-grid"><fieldset><legend>Send under disse omstændigheder</legend>{triggers.map(([value,label])=><label key={value}><input type="checkbox" checked={f.trigger_events.includes(value)} onChange={()=>toggle("trigger_events",value)}/><span>{label}</span></label>)}</fieldset><fieldset><legend>Gælder for indgang</legend>{[["Alle","Alle sager"],["Online kunde","Online kunde"],["Walk-in","Walk-in / butik"],["Partner","Partner"]].map(([value,label])=><label key={value}><input type="checkbox" checked={f.source_types.includes(value)} onChange={()=>toggle("source_types",value)}/><span>{label}</span></label>)}</fieldset><label className="template-active"><input type="checkbox" checked={!!f.active} onChange={e=>setF({...f,active:e.target.checked})}/><span><b>Aktiv regel</b><small>Deaktivér uden at slette historikken</small></span></label></div>
       {f.channel==="SMS"&&<div className="integration-note"><MessageSquare/><div><b>SMS-skabelonen gemmes, men sendes ikke endnu</b><span>Den bliver først aktiv som kanal på sager, når en SMS-gateway er konfigureret.</span></div></div>}
       {error&&<div className="error"><CircleAlert/>{error}</div>}{notice&&<div className="success-note"><Check/>{notice}</div>}<div className="mail-actions">{editing&&<Button type="button" kind="ghost" onClick={()=>{setEditing(undefined);setF(blank)}}>Annuller redigering</Button>}<Button>{editing?"Gem ændringer":"Opret skabelon"}</Button></div>
@@ -11628,7 +11625,19 @@ function RepairTemplateSettings() {
 function PartnerAccountSettings() {
   const [items, setItems] = useState<any[]>([]),
     [f, setF] = useState<any>({}),
-    [error, setError] = useState("");
+    [error, setError] = useState(""),
+    [mailEdit, setMailEdit] = useState<any>();
+  async function saveMailIdentity(e: FormEvent) {
+    e.preventDefault();
+    setError("");
+    try {
+      await api(`/partner-accounts/${mailEdit.id}/mail-identity`, { method: "PUT", body: JSON.stringify(mailEdit) });
+      setMailEdit(undefined);
+      load();
+    } catch (e: any) {
+      setError(e.message);
+    }
+  }
   const load = () =>
     api<any[]>("/partner-accounts")
       .then(setItems)
@@ -11721,6 +11730,7 @@ function PartnerAccountSettings() {
               <th>Partner</th>
               <th>Kode / login</th>
               <th>Kontakt</th>
+              <th>Mailafsender</th>
               <th>Sager</th>
               <th>Status</th>
               <th />
@@ -11739,6 +11749,35 @@ function PartnerAccountSettings() {
                 <td>
                   {p.contact_name || "—"}
                   <small>{p.phone || ""}</small>
+                </td>
+                <td>
+                  {mailEdit?.id === p.id ? (
+                    <form className="partner-mail-identity" onSubmit={saveMailIdentity}>
+                      <input
+                        placeholder="Afsendernavn, fx Partner via FixPhone"
+                        value={mailEdit.mail_from_name || ""}
+                        onChange={(e) => setMailEdit({ ...mailEdit, mail_from_name: e.target.value })}
+                      />
+                      <input
+                        type="email"
+                        placeholder="Svar til (e-mail)"
+                        value={mailEdit.mail_reply_to || ""}
+                        onChange={(e) => setMailEdit({ ...mailEdit, mail_reply_to: e.target.value })}
+                      />
+                      <span>
+                        <Button>Gem</Button>
+                        <Button kind="ghost" type="button" onClick={() => setMailEdit(undefined)}>Annuller</Button>
+                      </span>
+                    </form>
+                  ) : (
+                    <>
+                      {p.mail_from_name || <span className="muted">Standard</span>}
+                      <small>{p.mail_reply_to ? `Svar til ${p.mail_reply_to}` : ""}</small>
+                      <button type="button" className="link-button" onClick={() => setMailEdit({ id: p.id, mail_from_name: p.mail_from_name || "", mail_reply_to: p.mail_reply_to || "" })}>
+                        Ret afsender
+                      </button>
+                    </>
+                  )}
                 </td>
                 <td>{p.activity_count}</td>
                 <td>
@@ -12299,6 +12338,7 @@ function SettingsPage({ user }: { user: User }) {
         )}
       </div>
       {canManageSettings && <CompanySettings />}
+      {canManageSettings && <OperationsSettingsCard />}
       {canManageSettings && <TroubleshootingSettings />}
       {canManageSettings && <BulletinSettings />}
       <PrinterSettings />
@@ -12801,6 +12841,7 @@ export default function App() {
   const path = window.location.pathname.replace(/\/+$/, "") || "/";
   if (path === "/indskrivning") return <PublicIntakePage />;
   if (path === "/partner") return <PartnerPortalPage />;
+  if (path === "/status") return <PublicCaseStatusPage />;
   if (path.startsWith("/foto/")) return <PublicPhotoUploadPage token={decodeURIComponent(path.slice(6))} />;
   if (path.startsWith("/prisoverslag/")) return <PublicQuoteResponsePage token={decodeURIComponent(path.slice(14))} />;
   if (path.startsWith("/tilbud/")) return <PublicQuoteResponsePage token={decodeURIComponent(path.slice(8))} />;

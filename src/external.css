@@ -32,3 +32,24 @@
 .quote-public-pdf{display:inline-flex;align-items:center;gap:8px;margin:4px 0 14px;padding:8px 14px;border:1px solid #cfdbe5;border-radius:10px;color:#07304f;font-weight:700;text-decoration:none;background:#fff}
 .quote-public-pdf svg{width:16px;height:16px}
 .quote-public-pdf:hover{border-color:#84cc16;background:#f6fbe9}
+/* Offentlig sagsstatus */
+.case-status-form{display:grid;gap:12px;margin:16px 0}
+.case-status-form button{display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.case-status-form button svg{width:18px;height:18px}
+.case-status-result{margin-top:18px;border:1px solid #dce4ed;border-radius:16px;padding:18px;background:#fff}
+.case-status-result.ready{border-color:#84cc16;background:#f7fdea}
+.case-status-result.closed{background:#f6f8fa}
+.case-status-head{display:flex;gap:12px;align-items:center}
+.case-status-head>span{display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:#07304f;color:#fff;flex:none}
+.case-status-result.ready .case-status-head>span{background:#84cc16;color:#102a43}
+.case-status-head small{color:#607086}.case-status-head h2{margin:2px 0 0;font-size:20px}
+.case-status-result dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px;margin:16px 0}
+.case-status-result dt{font-size:12px;color:#607086;text-transform:uppercase;letter-spacing:.04em;display:flex;align-items:center;gap:4px}
+.case-status-result dt svg{width:14px;height:14px}.case-status-result dd{margin:2px 0 0;font-weight:600}
+.case-status-store{display:flex;gap:10px;padding:12px;border-radius:12px;background:#fff;border:1px dashed #84cc16;margin-bottom:12px}
+.case-status-store small{display:block;color:#34506d}
+.case-status-events{list-style:none;padding:0;margin:0;border-top:1px solid #eef2f5}
+.case-status-events li{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid #eef2f5;font-size:14px}
+.case-status-events small{color:#607086;white-space:nowrap}
+.case-status-form button{border:0;border-radius:12px;padding:13px 16px;background:#84cc16;color:#102a43;font-weight:800;font-size:15px;cursor:pointer}
+.case-status-form button:disabled{opacity:.6;cursor:default}

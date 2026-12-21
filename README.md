@@ -94,6 +94,26 @@ Produktionsbuild kontrolleres med:
 npm run build
 ```
 
+## Backup
+
+Docker Compose har en `backup`-tjeneste, der hver nat kl. 02:30 laver en backup af databasen og alle dokumenter/billeder i mappen `backups` ved siden af `docker-compose.yml` (fx `G:\OriginalCSM\CSM2026\backups`). Hver backup er en mappe med `database.dump`, `uploads.tar.gz` og `SHA256SUMS`. Backups ældre end 14 dage slettes, men de 3 nyeste beholdes altid. Status vises under Indstillinger › Drift (rød, hvis seneste backup er over 30 timer gammel eller fejlede).
+
+- Andet tidspunkt/antal dage/mappe: sæt `BACKUP_TIME=03:00`, `BACKUP_KEEP_DAYS=30` eller `BACKUP_PATH=D:/csm-backup` i `.env`.
+- Kopiér gerne `backups`-mappen til et andet sted (NAS/OneDrive) – en backup på samme disk beskytter ikke mod diskfejl.
+- Gendan (stopper app og backup, gendanner database + dokumenter, starter igen). I Git Bash:
+  - lokal test: `CSM_PROJECT=csm2026-local sh scripts/restore.sh backups/20261221-023000 RESTORE-CSM`
+  - produktion: `sh scripts/restore.sh backups/20261221-023000 RESTORE-CSM`
+- Test en gendannelse på den lokale installation mindst én gang, før systemet går i drift.
+
+## Kundernes statusside
+
+`/status` (fx https://csm.winther-it.dk/status) – kunden skriver sagsnummer + telefonnummer (8 cifre) eller postnummer og ser status, forventet færdigdato, forsendelse og historik. Ingen personoplysninger vises, og opslag er begrænset til 30 pr. 15 min. Brug `{{statuslink}}` i beskedskabelonerne for et direkte link. Kan slås fra under Indstillinger › Drift.
+
+## Forberedt: tofaktor-login og SMS
+
+- **Tofaktor (TOTP):** `server/totp.ts` (RFC 6238, testet) og kolonnerne `users.totp_enabled`, `totp_secret_encrypted`, `totp_recovery_hashes` findes. Login kræver allerede en kode for brugere med `totp_enabled=true`. Mangler: skærmbillede til at slå det til pr. bruger (QR-kode via `totpUri`), gendannelseskoder og evt. krav for administratorer/økonomi.
+- **SMS:** Indstillinger › Mailserver › SMS-gateway (GatewayAPI). Når den er slået til med API-token, sendes SMS-skabelonerne automatisk; ellers gemmes de som "Afventer SMS-gateway". Kræver en GatewayAPI-konto. Bør testes med én SMS til eget nummer, før den slås til for kunder.
+
 ## Dataimport
 
 Der flyttes ingen data fra det gamle CSM (beslutning 21.12.2026). Skal der importeres noget, kommer det fra FixPhones nuværende system – se `MIGRATION.md`.

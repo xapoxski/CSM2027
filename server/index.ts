@@ -29,6 +29,8 @@ import { registerWorklistRoutes } from "./worklist.js";
 import { initSupplierReturns, registerSupplierReturnRoutes } from "./supplier-returns.js";
 import { company, companyAddressLines, companyBankLine, companyLogoBuffer, initExtensions, registerExtensionRoutes, sendStockRequest } from "./extensions.js";
 import { consumeReservedActivityParts } from "./inventory.js";
+import { initOperations, registerOperationsRoutes, startStaleAlertTimer, sendSms, operationsSettings } from "./operations.js";
+import { verifyTotp } from "./totp.js";
 import {
   ensureRepairMatrixAssets,
   matrixSyncRunning,
@@ -92,6 +94,7 @@ app.get("/api/health", async (_req, res) => {
 
 const activityWritable = [
   "customer_id",
+  "warranty_parent_activity_id",
   "intake_source",
   "serial_number",
   "customer_reference",
@@ -479,14 +482,16 @@ async function configuredMailTransport() {
   };
 }
 type MailAttachment = { filename: string; content: Buffer; contentType?: string };
-async function sendConfiguredMail(to: string, subject: string, body: string, attachments: MailAttachment[] = [], copies: { cc?: string | null; bcc?: string | null } = {}) {
+type MailIdentity = { fromName?: string | null; replyTo?: string | null };
+async function sendConfiguredMail(to: string, subject: string, body: string, attachments: MailAttachment[] = [], copies: { cc?: string | null; bcc?: string | null } = {}, identity: MailIdentity = {}) {
   const { settings, transport } = await configuredMailTransport();
   await transport.sendMail({
+    // Afsenderadressen er altid mailserverens (SPF/DKIM), men navn og svaradresse kan komme fra partneren.
     from: {
-      name: settings.from_name || company().company_name,
+      name: identity.fromName || settings.from_name || company().company_name,
       address: settings.from_email,
     },
-    replyTo: settings.reply_to || undefined,
+    replyTo: identity.replyTo || settings.reply_to || undefined,
     to,
     cc: copies.cc || undefined,
     bcc: copies.bcc || undefined,
@@ -496,13 +501,40 @@ async function sendConfiguredMail(to: string, subject: string, body: string, att
   });
 }
 const communicationTriggers = ["ONLINE_CREATED","STORE_RECEIVED","PART_ORDERED","CUSTOMER_CONTACT_REQUIRED","READY_FOR_PICKUP","READY_FOR_PAYMENT","CLOSED"];
+// "MANUAL" = skabelon der vælges, når man skriver en mail fra sagen (sendes aldrig automatisk)
+const templateTriggers = [...communicationTriggers, "MANUAL"];
+/** Partnerens navn og svaradresse på mails om partnerens sager (sat under Partnerkonti). */
+async function mailIdentityForActivity(activityId: number): Promise<MailIdentity> {
+  const r = await query(
+    "SELECT p.mail_from_name,p.mail_reply_to FROM activities a JOIN partner_accounts p ON p.id=a.partner_account_id WHERE a.id=$1 AND p.active",
+    [activityId],
+  );
+  const p = r.rows[0];
+  return p ? { fromName: p.mail_from_name || null, replyTo: p.mail_reply_to || null } : {};
+}
+/** Flettefelter til beskedskabeloner. {{statuslink}} er kundens link til sagsstatus. */
+function messageTemplateValues(activity: any) {
+  const base = String(process.env.PUBLIC_BASE_URL || "").replace(/\/$/, "");
+  return {
+    kunde: String(activity.customer_name || "kunde"),
+    produkt: String([activity.vendor, activity.product].filter(Boolean).join(" ") || "enhed"),
+    sagsnr: String(activity.id),
+    status: String(activity.status || ""),
+    butik: String(activity.store_name || company().company_name),
+    serienummer: String(activity.serial_number || ""),
+    tracking: String(activity.carrier_reference || ""),
+    statuslink: base ? `${base}/status?sag=${activity.id}` : `/status?sag=${activity.id}`,
+    firma: String(company().company_name || ""),
+  };
+}
 function renderCommunicationTemplate(text:string, values:Record<string,string>){return String(text||"").replace(/{{\s*([a-zA-Z0-9_]+)\s*}}/g,(_m,key)=>values[key]??"");}
 async function dispatchAutomaticMessages(activityId:number, triggerEvent:string, createdBy:number|null=null){
   if(!communicationTriggers.includes(triggerEvent)) return [];
   const activity=(await query("SELECT a.*,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Kunde') customer_name,COALESCE(NULLIF(a.customer_email,''),c.email) contact_email,COALESCE(NULLIF(a.customer_phone,''),c.phone) contact_phone,COALESCE(s.name,'FixPhone') store_name FROM activities a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN stores s ON s.id=COALESCE(a.store_id,a.intake_store_id) WHERE a.id=$1",[activityId])).rows[0];
   if(!activity||!activity.notifications_enabled) return [];
   const templates=(await query("SELECT * FROM communication_templates WHERE active ORDER BY id")).rows.filter((t:any)=>String(t.trigger_events).split(',').map((x:string)=>x.trim()).includes(triggerEvent)&&((String(t.source_types).split(',').map((x:string)=>x.trim()).includes('Alle'))||String(t.source_types).split(',').map((x:string)=>x.trim()).includes(activity.intake_source)));
-  const values={kunde:String(activity.customer_name||"kunde"),produkt:String([activity.vendor,activity.product].filter(Boolean).join(" ")||"enhed"),sagsnr:String(activity.id),status:String(activity.status||""),butik:String(activity.store_name||company().company_name),serienummer:String(activity.serial_number||""),tracking:String(activity.carrier_reference||"")};
+  const values:Record<string,string>=messageTemplateValues(activity);
+  const identity=await mailIdentityForActivity(activity.id);
   const results:any[]=[];
   for(const t of templates){
     const channel=t.channel==="SMS"?"SMS":"E-mail";
@@ -514,8 +546,11 @@ async function dispatchAutomaticMessages(activityId:number, triggerEvent:string,
     const inserted=await query("INSERT INTO communication_deliveries(activity_id,template_id,trigger_event,channel,recipient,subject,body,status) VALUES($1,$2,$3,$4,$5,$6,$7,'Klargjort') ON CONFLICT(activity_id,template_id,trigger_event) DO NOTHING RETURNING id",[activity.id,t.id,triggerEvent,channel,recipient,subject,body]);
     if(!inserted.rowCount) continue;
     let status="Afsendt",errorMessage:string|null=null;
-    if(channel==="SMS"){status="Afventer SMS-gateway";errorMessage="SMS-gateway er endnu ikke konfigureret";}
-    else try{await sendConfiguredMail(recipient,subject,body);}catch(e:any){status="Kunne ikke sendes";errorMessage=String(e.message||e).slice(0,500);}
+    if(channel==="SMS"){
+      // SMS er forberedt: sendes kun, hvis en SMS-udbyder er sat op og slået til under Indstillinger.
+      try{await sendSms(recipient,body,decryptCredential);}catch(e:any){status=String(e.message).includes("ikke slået til")?"Afventer SMS-gateway":"Kunne ikke sendes";errorMessage=String(e.message||e).slice(0,500);}
+    }
+    else try{await sendConfiguredMail(recipient,subject,body,[],{},identity);}catch(e:any){status="Kunne ikke sendes";errorMessage=String(e.message||e).slice(0,500);}
     await query("UPDATE communication_deliveries SET status=$1,error_message=$2,sent_at=CASE WHEN $1='Afsendt' THEN now() ELSE NULL END WHERE id=$3",[status,errorMessage,inserted.rows[0].id]);
     await query("INSERT INTO messages(activity_id,channel,recipient,subject,body,status,created_by) VALUES($1,$2,$3,$4,$5,$6,$7)",[activity.id,channel,recipient,subject,body,status,createdBy]);
     await query("INSERT INTO activity_events(activity_id,type,title,body,metadata,created_by) VALUES($1,'message',$2,$3,$4,$5)",[activity.id,`${channel} automatisk · ${t.name}`,status+(errorMessage?` · ${errorMessage}`:""),JSON.stringify({template_id:t.id,trigger_event:triggerEvent,delivery_id:inserted.rows[0].id,status}),createdBy]);
@@ -1519,7 +1554,7 @@ app.get(
   requirePermission("users.manage"),
   async (_req, res) => {
     const r = await query(
-      "SELECT p.id,p.code,p.name,p.email,p.contact_name,p.phone,p.active,p.created_at,count(a.id)::int activity_count FROM partner_accounts p LEFT JOIN activities a ON a.partner_account_id=p.id GROUP BY p.id ORDER BY p.active DESC,p.name",
+      "SELECT p.id,p.code,p.name,p.email,p.contact_name,p.phone,p.active,p.created_at,p.mail_from_name,p.mail_reply_to,count(a.id)::int activity_count FROM partner_accounts p LEFT JOIN activities a ON a.partner_account_id=p.id GROUP BY p.id ORDER BY p.active DESC,p.name",
     );
     res.json(r.rows);
   },
@@ -1580,6 +1615,16 @@ app.patch(
   },
 );
 
+// Afsender på mails om partnerens sager: visningsnavn og svaradresse (afsenderadressen er mailserverens).
+app.put("/api/partner-accounts/:id/mail-identity", requireAuth, requirePermission("users.manage"), async (req, res) => {
+  const name = String(req.body.mail_from_name || "").trim().slice(0, 100) || null;
+  const replyTo = String(req.body.mail_reply_to || "").trim().toLowerCase() || null;
+  if (replyTo && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(replyTo)) return res.status(400).json({ error: "Ugyldig svaradresse" });
+  if (name && /[<>"\r\n]/.test(name)) return res.status(400).json({ error: "Afsendernavnet må ikke indeholde < > \" eller linjeskift" });
+  const r = await query("UPDATE partner_accounts SET mail_from_name=$1,mail_reply_to=$2,updated_at=now() WHERE id=$3 RETURNING id,mail_from_name,mail_reply_to", [name, replyTo, validId(req.params.id)]);
+  if (!r.rowCount) return res.status(404).json({ error: "Partneren findes ikke" });
+  res.json(r.rows[0]);
+});
 app.post("/api/login", loginRateLimit, async (req, res) => {
   const result = await query(
     "SELECT * FROM users WHERE (lower(email)=lower($1) OR lower(username)=lower($1)) AND active",
@@ -1588,6 +1633,12 @@ app.post("/api/login", loginRateLimit, async (req, res) => {
   const user = result.rows[0];
   if (!user || !passwordValid(req.body.password || "", user.password_hash))
     return res.status(401).json({ error: "Forkert e-mail eller adgangskode" });
+  // Tofaktor (forberedt): kun brugere med totp_enabled skal angive en kode fra authenticator-appen.
+  if (user.totp_enabled) {
+    if (!req.body.totp_code) return res.status(401).json({ error: "Indtast koden fra din authenticator-app", totp_required: true });
+    if (!user.totp_secret_encrypted || !verifyTotp(decryptCredential(user.totp_secret_encrypted), String(req.body.totp_code)))
+      return res.status(401).json({ error: "Koden er forkert eller udløbet", totp_required: true });
+  }
   await createSession(user.id, res);
   res.json(await loadSessionUser(user.id));
 });
@@ -3177,7 +3228,7 @@ app.post(
       ].filter(Boolean).join("\n\n");
       try {
         const pdf = await quotePdf(q.id);
-        await sendConfiguredMail(recipient, q.title, body, pdf ? [{ filename: `prisoverslag-${q.id}.pdf`, content: pdf.buffer, contentType: "application/pdf" }] : []);
+        await sendConfiguredMail(recipient, q.title, body, pdf ? [{ filename: `prisoverslag-${q.id}.pdf`, content: pdf.buffer, contentType: "application/pdf" }] : [], {}, await mailIdentityForActivity(Number(q.activity_id)));
       } catch (e: any) {
         return res.status(400).json({ error: e.message });
       }
@@ -3415,13 +3466,23 @@ async function deliverActivityMail(m: any, user: Express.Request["user"]) {
   let status = "Klar til afsendelse", error: string | null = null;
   try {
     const attachments = await buildMailAttachments(Number(m.activity_id), m.attachment_specs || [], user);
-    await sendConfiguredMail(m.recipient, m.subject || `Vedrørende aktivitet ${m.activity_id}`, m.body, attachments, { cc: m.cc, bcc: m.bcc });
+    await sendConfiguredMail(m.recipient, m.subject || `Vedrørende aktivitet ${m.activity_id}`, m.body, attachments, { cc: m.cc, bcc: m.bcc }, await mailIdentityForActivity(Number(m.activity_id)));
     status = "Afsendt";
   } catch (e: any) {
     error = String(e.message || e).slice(0, 500);
   }
   return { status, error };
 }
+// Skabeloner til manuelle mails ("MANUAL"), flettet med sagens oplysninger
+app.get("/api/activities/:id/message-templates", requireAuth, async (req, res) => {
+  const id = validId(req.params.id);
+  const activity = id ? (await query("SELECT a.*,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Kunde') customer_name,COALESCE(s.name,'') store_name FROM activities a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN stores s ON s.id=COALESCE(a.store_id,a.intake_store_id) WHERE a.id=$1", [id])).rows[0] : null;
+  if (!activity) return res.status(404).json({ error: "Sagen findes ikke" });
+  const values = messageTemplateValues(activity);
+  const templates = (await query("SELECT id,name,subject,body,trigger_events FROM communication_templates WHERE active AND channel='E-mail' ORDER BY name")).rows
+    .filter((t: any) => String(t.trigger_events).split(",").map((x: string) => x.trim()).includes("MANUAL"));
+  res.json(templates.map((t: any) => ({ id: t.id, name: t.name, subject: renderCommunicationTemplate(t.subject || "", values), body: renderCommunicationTemplate(t.body, values) })));
+});
 app.post("/api/activities/:id/messages", requireAuth, async (req, res) => {
   const b = req.body, activityId = validId(req.params.id);
   if (!activityId || !(await query("SELECT 1 FROM activities WHERE id=$1", [activityId])).rowCount)
@@ -3449,7 +3510,7 @@ app.post("/api/activities/:id/messages", requireAuth, async (req, res) => {
   let mailStatus = b.send ? "Klar til afsendelse" : "Kladde", mailError: string | null = null;
   if (b.send) {
     try {
-      await sendConfiguredMail(recipient, subject, b.body, attachments, { cc, bcc });
+      await sendConfiguredMail(recipient, subject, b.body, attachments, { cc, bcc }, await mailIdentityForActivity(activityId));
       mailStatus = "Afsendt";
     } catch (e: any) {
       mailError = String(e.message || e).slice(0, 500);
@@ -4224,13 +4285,13 @@ app.get("/api/communication-templates",requireAuth,requirePermission("settings.m
   res.json(r.rows.map((x:any)=>({...x,trigger_events:String(x.trigger_events||'').split(',').filter(Boolean),source_types:String(x.source_types||'Alle').split(',').filter(Boolean)})));
 });
 app.post("/api/communication-templates",requireAuth,requirePermission("settings.manage"),async(req,res)=>{
-  const b=req.body,channel=b.channel==="SMS"?"SMS":"E-mail",events=Array.isArray(b.trigger_events)?b.trigger_events.filter((x:any)=>communicationTriggers.includes(x)):[],sources=Array.isArray(b.source_types)?b.source_types.filter((x:any)=>["Alle","Online kunde","Walk-in","Partner"].includes(x)):[];
+  const b=req.body,channel=b.channel==="SMS"?"SMS":"E-mail",events=Array.isArray(b.trigger_events)?b.trigger_events.filter((x:any)=>templateTriggers.includes(x)):[],sources=Array.isArray(b.source_types)?b.source_types.filter((x:any)=>["Alle","Online kunde","Walk-in","Partner"].includes(x)):[];
   if(!String(b.name||'').trim()||!String(b.body||'').trim()||!events.length)return res.status(400).json({error:"Navn, beskedtekst og mindst én hændelse er påkrævet"});
   if(channel==="E-mail"&&!String(b.subject||'').trim())return res.status(400).json({error:"E-mailskabeloner skal have et emne"});
   const r=await query("INSERT INTO communication_templates(name,channel,subject,body,trigger_events,source_types,active,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",[String(b.name).trim(),channel,b.subject||null,String(b.body).trim(),events.join(','),(sources.length?sources:["Alle"]).join(','),b.active!==false,req.user!.id]);res.status(201).json(r.rows[0]);
 });
 app.patch("/api/communication-templates/:id",requireAuth,requirePermission("settings.manage"),async(req,res)=>{
-  const b=req.body,events=Array.isArray(b.trigger_events)?b.trigger_events.filter((x:any)=>communicationTriggers.includes(x)):null,sources=Array.isArray(b.source_types)?b.source_types.filter((x:any)=>["Alle","Online kunde","Walk-in","Partner"].includes(x)):null;
+  const b=req.body,events=Array.isArray(b.trigger_events)?b.trigger_events.filter((x:any)=>templateTriggers.includes(x)):null,sources=Array.isArray(b.source_types)?b.source_types.filter((x:any)=>["Alle","Online kunde","Walk-in","Partner"].includes(x)):null;
   if(events&&!events.length)return res.status(400).json({error:"Vælg mindst én hændelse"});
   const r=await query("UPDATE communication_templates SET name=COALESCE(NULLIF($1,''),name),channel=COALESCE($2,channel),subject=CASE WHEN $3::boolean THEN $4 ELSE subject END,body=COALESCE(NULLIF($5,''),body),trigger_events=COALESCE($6,trigger_events),source_types=COALESCE($7,source_types),active=COALESCE($8,active),updated_at=now() WHERE id=$9 RETURNING *",[b.name||null,b.channel||null,Object.prototype.hasOwnProperty.call(b,'subject'),b.subject||null,b.body||null,events?.join(',')||null,sources?(sources.length?sources:["Alle"]).join(','):null,b.active??null,Number(req.params.id)]);
   if(!r.rowCount)return res.status(404).json({error:"Skabelonen findes ikke"});res.json(r.rows[0]);
@@ -7384,6 +7445,14 @@ app.patch("/api/users/:id", requireAuth, async (req, res) => {
 });
 
 registerExtensionRoutes(app, { pdfBuffer, pdfTitle, canOperateWarehouse });
+registerOperationsRoutes(app, {
+  rateLimit,
+  validId,
+  sendMail: (to, subject, body) => sendConfiguredMail(to, subject, body),
+  encrypt: encryptCredential,
+  publicBaseUrl: () => String(process.env.PUBLIC_BASE_URL || "").replace(/\/$/, ""),
+  backupDir: process.env.BACKUP_STATUS_DIR || "/app/backups",
+});
 registerProfileRoutes(app);
 registerWorklistRoutes(app);
 registerSupplierReturnRoutes(app, { pdfBuffer, pdfTitle, canOperateWarehouse, hasPermission });
@@ -7472,11 +7541,13 @@ initializeDatabase()
   .then(() => initStoreScope())
   .then(() => initExtensions())
   .then(() => initSupplierReturns())
+  .then(() => initOperations())
   .then(() => {
     app.listen(port, () =>
       console.log(`FixPhone CSM kører på http://localhost:${port}`),
     );
     void processEconomicTransferQueue();
+    startStaleAlertTimer((to, subject, body) => sendConfiguredMail(to, subject, body), String(process.env.PUBLIC_BASE_URL || "").replace(/\/$/, ""));
     const economicQueueTimer = setInterval(() => void processEconomicTransferQueue(), process.env.NODE_ENV !== "production" && Number(process.env.ECONOMIC_QUEUE_INTERVAL_MS) > 0 ? Number(process.env.ECONOMIC_QUEUE_INTERVAL_MS) : 30_000);
     economicQueueTimer.unref();
   })

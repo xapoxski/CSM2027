@@ -550,8 +550,8 @@ export function LogisticsPage({ openActivity }: { openActivity: (id: number) => 
 // ---------------------------------------------------------------------------
 // Dubletadvarsel ved oprettelse
 // ---------------------------------------------------------------------------
-export function SerialDuplicateWarning({ serial }: { serial: string }) {
-  const [hits, setHits] = useState<{ open: any[]; recent: any[] }>({ open: [], recent: [] });
+export function SerialDuplicateWarning({ serial, warrantyParentId, onWarranty }: { serial: string; warrantyParentId?: number | null; onWarranty?: (parentId: number | null) => void }) {
+  const [hits, setHits] = useState<{ open: any[]; recent: any[]; warranty_months?: number }>({ open: [], recent: [] });
   useEffect(() => {
     const clean = serial.replace(/[\s-]/g, "");
     if (clean.length < 5) return setHits({ open: [], recent: [] });
@@ -575,9 +575,21 @@ export function SerialDuplicateWarning({ serial }: { serial: string }) {
     );
   return (
     <div className={`field wide duplicate-warning ${hits.open.length ? "open" : ""}`}>
-      <b>{hits.open.length ? `Der findes allerede ${hits.open.length} åben sag(er) på dette serienr./IMEI` : "Enheden har været inde inden for de seneste 90 dage"}</b>
+      <b>{hits.open.length ? `Der findes allerede ${hits.open.length} åben sag(er) på dette serienr./IMEI` : hits.recent.some((x: any) => x.within_warranty) ? `Enheden er repareret inden for reklamationsperioden (${hits.warranty_months} mdr.)` : "Enheden har været inde inden for de seneste 90 dage"}</b>
       <small>{hits.open.length ? "Overvej at genbruge den åbne sag i stedet for at oprette en ny." : "Tjek om der er tale om en reklamation på en tidligere reparation."}</small>
       {[...hits.open, ...hits.recent].map(link)}
+      {onWarranty && hits.recent.filter((x: any) => x.within_warranty && x.id).slice(0, 3).map((x: any) =>
+        warrantyParentId === x.id ? (
+          <span key={`w${x.id}`} className="warranty-chosen">
+            <Check /> Oprettes som reklamation på sag #{x.id} (afregning: Garanti/Reklamation)
+            <button type="button" className="link-button" onClick={() => onWarranty(null)}>Fortryd</button>
+          </span>
+        ) : (
+          <button key={`w${x.id}`} type="button" className="button secondary warranty-button" onClick={() => onWarranty(x.id)}>
+            Opret som reklamation på sag #{x.id}
+          </button>
+        ),
+      )}
     </div>
   );
 }
