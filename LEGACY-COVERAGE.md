@@ -61,8 +61,8 @@ React-versionen har en moderne, sammenhængende kerne, men har endnu ikke 100 % 
 | `NewActivity2.aspx` | **Indført (kerne)** | Firetrinsflow med kunde/kilde, produkt/opgave, reparation/workflow samt levering/faktura og alle nye domænefelter. |
 | `NewActivityOther.aspx` | **Indført (kerne)** | “Andet” har standardflow med komplette kunde-, produkt-, opgave-, reparations-, leverings- og fakturafelter. |
 | `NewActivityByAON2.aspx` | **Indført (kerne)** | AON har skadenr., police, skadebehandler og kontaktdata samt automatiske standarder for team, kø, status og afregning. Eksterne Adler/FSC-opslag er bevidst udfaset. |
-| `NewActivityByCustomer.aspx` | **Mangler som særflow** | Alder, nypris, maksimal erstatning/kontantafregning og 6000/5823-valg mangler. |
-| `NewActivityByKF.aspx` | **Mangler som særflow** | KF-specifikke felter og regler mangler. |
+| `NewActivityByCustomer.aspx` | **Udfaset** | Forsikringsflow – bruges ikke længere (aftalt 21.12.2026). |
+| `NewActivityByKF.aspx` | **Udfaset** | Forsikringsflow – bruges ikke længere (aftalt 21.12.2026). |
 | `NewActivityByPartner.aspx` | **Indført (kerne)** | Partner, partnerreference, modtagelsesdato, kunde-/kontaktdata, fax og alternativ leveringsadresse samt partnerstandarder for team og kø. |
 | Dublet/åben sag på serienr. | **Indført** | Advarsel ved oprettelse ved åbne/nyligt lukkede sager på samme enhed. |
 | Rapport/følgeseddel/labels efter oprettelse | **Indført** | Udskriftsmenu på sagen (dec. 2026). |
@@ -213,8 +213,8 @@ FSC, Adler, Blueline/Fujitsu-regler, ScalePoint-statusintegration og automatisk 
 | 32 | `Invoice.aspx` | **Indført/anderledes** | Leverandørneutralt grundlag med Bill-to, linjer, kontrolflow, print og kreditnota; ekstern bogføring/PDF mangler. |
 | 33 | `NewActivity2.aspx` | **Delvist** | Standard/salg, historik/genåbning, skader, tilbehør og print. Blueline/Fujitsu og FSC er udfaset. |
 | 34 | `NewActivityByAON2.aspx` | **Indført (kerne)** | Fast AON-kø/status/afregning, skadenr. og skadebehandler. Automatisk forsikringsmail er udfaset. |
-| 35 | `NewActivityByCustomer.aspx` | **Mangler særflow** | Aldersafskrivning, nypris, max-erstatning og Tryg 6000/5823. |
-| 36 | `NewActivityByKF.aspx` | **Mangler særflow** | KF-aldersintervaller/-afskrivning og fast kø/status. Automatisk forsikringsmail er udfaset. |
+| 35 | `NewActivityByCustomer.aspx` | **Udfaset** | Forsikringsflow (aldersafskrivning, nypris, max-erstatning, Tryg 6000/5823) bruges ikke længere. |
+| 36 | `NewActivityByKF.aspx` | **Udfaset** | KF-forsikringsflow bruges ikke længere. |
 | 37 | `NewActivityByPartner.aspx` | **Delvist** | Partnerbruger/-adresse, leverandørprodukt, levering, afregning, mail og følgeseddel. |
 | 38 | `NewActivityOther.aspx` | **Delvist** | Alternativ standardoprettelse med samme avancerede regler som `NewActivity2`. |
 | 39 | `PartsHistory.aspx` | **Indført (kerne)** | Global søgbar historik for bestilling, udlevering, retur, DOA og WPIB med sagslinks. |
@@ -257,7 +257,7 @@ De tre ekskluderede sider er `Test.aspx`, `test2.aspx` og `TestPage.aspx`; de er
 4. Byg komplet tilbudsworkflow med flere linjer, gebyrer, PDF, bilag, afsendelse, accept/afvisning og delbestilling.
 5. Tilføj mailkø med automatisk genforsøg og eventuel fremtidig SMS-connector.
 6. Implementér avanceret aktivitetsliste, kolonner, gemte filtre, sortering og print.
-7. Implementér de specialflows for AON, kunde, KF og partner, som stadig bruges.
+7. Partnerflowet er det eneste specialflow, der bruges; alle forsikringsflows (AON, kunde, KF) er udfaset 21.12.2026.
 8. Indfør finmaskede rettigheder og konfigurerbare stamdata.
 9. Afklar Apple FMI, transport/tracking, økonomisystem og “Spørge Jørgen”. FSC og Adler forbliver udfaset.
 10. Migrér produktionsdata/dokumenter, tilføj backup og kør fuld accepttest.
