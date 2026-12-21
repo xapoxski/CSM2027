@@ -231,3 +231,35 @@ td .link-button{display:block;font-size:12px;margin-top:4px}
 .backup-status b{display:block}.backup-status small{display:block;color:#34506d}
 .check-line{display:flex;align-items:center;gap:8px;font-size:14px}.check-line input{width:auto}
 .operations-settings form>p.muted,.operations-settings form>.mail-actions,.operations-settings form>.error,.operations-settings form>.success-note{margin-left:24px;margin-right:24px}
+/* Reservedelssøgning */
+.part-search{display:grid;gap:8px}
+.part-search-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.part-search-filters select{width:auto;min-width:150px}
+.part-search-q{flex:1 1 280px;display:flex;align-items:center;gap:8px;border:1px solid #dce4ed;border-radius:10px;padding:0 10px;background:#fff}
+.part-search-q svg{width:16px;height:16px;color:#607086;flex:none}.part-search-q input{border:0!important;box-shadow:none!important;padding:10px 0!important}
+.part-search-results{display:grid;gap:4px;max-height:340px;overflow:auto;border:1px solid #eef2f5;border-radius:10px;padding:4px;background:#fbfcfd}
+.part-search-row{display:grid;grid-template-columns:1fr auto auto;gap:12px;align-items:center;text-align:left;border:1px solid transparent;background:#fff;border-radius:8px;padding:8px 10px;cursor:pointer;font:inherit;color:inherit}
+.part-search-row:hover{border-color:#84cc16}.part-search-row.chosen{border-color:#84cc16;background:#f7fdea}
+.part-search-row:disabled{opacity:.55;cursor:default}
+.part-search-main small,.part-search-stock small,.part-search-price small{display:block;font-size:12px;color:#607086}
+.part-search-stock{min-width:150px}.part-search-price{text-align:right;min-width:90px}
+.part-picked>div{display:flex;gap:12px;align-items:center}
+.agreement-note,.agreement-badge{display:flex;align-items:center;gap:6px;font-size:13px;color:#3f6212}
+.agreement-note svg,.agreement-badge svg{width:16px;height:16px}
+.agreement-badge{padding:8px 12px;margin-bottom:14px;border-radius:10px;background:#f7fdea;border:1px solid #d9f2a8}
+/* Prisaftaler */
+.price-agreements tr.clickable{cursor:pointer}.price-agreements td small{display:block;color:#607086}
+.agreement-modal{max-width:860px}
+.agreement-body{border:0;padding:0 24px;margin:0;min-width:0}
+.agreement-items{width:100%;margin:6px 0}.agreement-items input{max-width:130px}
+.agreement-add{display:grid;gap:4px;margin:8px 0 12px}
+.badge.green{background:#e8f7ee;color:#166534}.badge.gray{background:#eef2f5;color:#607086}
+.badge{display:inline-block;padding:3px 8px;border-radius:999px;font-size:12px;font-weight:600}
+/* e-conomic søgning */
+.economic-search{display:grid;gap:6px}
+.economic-linked small{color:#166534}
+.parts-at-tech h2 svg{color:#2563eb!important}
+.agreement-body p.muted{font-size:13px;color:#607086;margin:2px 0 8px}
+.agreement-add input,.agreement-items input{width:100%;border:1px solid #dce4ed;border-radius:10px;padding:9px 12px;font:inherit;font-size:14px;background:#fff}
+.agreement-items th{font-size:11px;text-transform:uppercase;color:#607086;text-align:left;padding:6px}
+.agreement-items td{padding:6px;border-top:1px solid #eef2f5;font-size:14px}

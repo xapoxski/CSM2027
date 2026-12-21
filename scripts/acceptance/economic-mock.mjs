@@ -30,6 +30,7 @@ const server = http.createServer(async (req, res) => {
   // Kontrol-endpoints til testen
   if (path === "/__mock/log") return send(res, 200, { log: state.log, drafts: [...state.drafts.values()], booked: state.booked, customers: state.customers });
   if (path === "/__mock/fail-next") { state.failNext = body; return send(res, 200, { ok: true }); }
+  if (path === "/__mock/add-customer") { const c = { ...body, customerNumber: state.nextCustomer++ }; state.customers.push(c); return send(res, 201, c); }
   if (path === "/__mock/reset") { state.failNext = null; state.drafts.clear(); state.booked = []; state.log = []; state.idem.clear(); return send(res, 200, { ok: true }); }
 
   if (!req.headers["x-appsecrettoken"] || !req.headers["x-agreementgranttoken"])
@@ -57,7 +58,11 @@ const server = http.createServer(async (req, res) => {
   if (method === "GET" && path === "/customers") {
     const f = url.searchParams.get("filter") || "";
     const cvr = f.match(/^corporateIdentificationNumber\$eq:(.+)$/)?.[1];
-    return send(res, 200, { collection: state.customers.filter((c) => cvr && c.corporateIdentificationNumber === cvr) });
+    const no = f.match(/^customerNumber\$eq:(\d+)$/)?.[1];
+    const like = f.match(/^name\$like:(.+)$/)?.[1];
+    // e-conomic: * er joker, $ escaper specialtegn; søgningen er ikke versalfølsom
+    const pattern = like ? new RegExp("^" + like.replace(/\$(.)/g, "\u0000$1").split("*").map((x) => x.replace(/\u0000(.)/g, "$1").replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*") + "$", "i") : null;
+    return send(res, 200, { collection: state.customers.filter((c) => (cvr && c.corporateIdentificationNumber === cvr) || (no && c.customerNumber === Number(no)) || (pattern && pattern.test(c.name))) });
   }
   if (method === "GET" && (m = path.match(/^\/customers\/(\d+)$/))) {
     const c = state.customers.find((x) => x.customerNumber === Number(m[1]));

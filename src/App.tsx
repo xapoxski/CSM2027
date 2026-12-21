@@ -55,6 +55,7 @@ import PosPage from "./PosPage";
 import { SupplierReturnsPanel } from "./SupplierReturns";
 import { ProfileSettings, UserPermissionsDialog } from "./Profiles";
 import { ActivityPrintMenu, WorklistDialog } from "./Printing";
+import { PartSearchPicker, PriceAgreementSettings, PartsAtTechniciansCard, EconomicCustomerSearch, AgreementBadge, useOpsFlags } from "./Business";
 import { PublicCaseStatusPage, StaleCasesCard, WarrantyBanner, MessageTemplatePicker, OperationsSettingsCard, SmsSettingsCard } from "./Operations";
 import { CompanyMark, CompanyName, CompanySettings, CompanySlogan, LogisticsPage, SerialDuplicateWarning, TroubleshootingPanel, TroubleshootingSettings, BulletinBoard, BulletinSettings, VanKitPanel, SavedSearches, ChangePasswordDialog, companyNameSync } from "./Extensions";
 import { PartnerPortalPage, PublicIntakePage, PublicPhotoUploadPage, PublicQuoteResponsePage } from "./ExternalPortals";
@@ -125,6 +126,11 @@ function Badge({
       {children}
     </span>
   );
+}
+/** Valgmuligheder begrænset af rettighedsprofilen – den nuværende værdi vises altid. */
+function withCurrent(list: string[] | undefined, current?: string) {
+  const items = list || [];
+  return current && !items.includes(current) ? [current, ...items] : items;
 }
 function Field({
   label,
@@ -743,6 +749,7 @@ function Dashboard({
       </div>
       <BulletinBoard />
       <StaleCasesCard openActivity={openActivity} />
+      <PartsAtTechniciansCard openActivity={openActivity} canRemind={!!user && allowed(user, "inventory.adjust")} />
       <div className="dashboard-grid">
         <section className="card recent">
           <div className="card-head">
@@ -1590,6 +1597,7 @@ function NewActivityModern({
     activity_verified: false,
     activity_invoiced: false,
   };
+  const flags = useOpsFlags();
   const [lookups, setLookups] = useState<Lookups>(),
     [step, setStep] = useState(1),
     [busy, setBusy] = useState(false),
@@ -1740,6 +1748,16 @@ function NewActivityModern({
                   onChange={(e) => set("customer_reference", e.target.value)}
                 />
               </Field>
+              {flags.english_mails_enabled && (
+                <label className="check-line field wide">
+                  <input
+                    type="checkbox"
+                    checked={form.customer_language === "Engelsk"}
+                    onChange={(e) => set("customer_language", e.target.checked ? "Engelsk" : "Dansk")}
+                  />
+                  Kunden taler ikke dansk – send kundemails på engelsk
+                </label>
+              )}
               <Field label="Kontaktperson">
                 <input
                   value={form.contact_name || ""}
@@ -2035,7 +2053,7 @@ function NewActivityModern({
                   value={form.queue}
                   onChange={(e) => set("queue", e.target.value)}
                 >
-                  {lookups?.queues.map((x) => (
+                  {withCurrent(lookups?.settable_queues || lookups?.queues, form.queue).map((x) => (
                     <option key={x}>{x}</option>
                   ))}
                 </select>
@@ -2045,7 +2063,7 @@ function NewActivityModern({
                   value={form.status}
                   onChange={(e) => set("status", e.target.value)}
                 >
-                  {lookups?.statuses.map((x) => (
+                  {withCurrent(lookups?.settable_statuses || lookups?.statuses, form.status).map((x) => (
                     <option key={x}>{x}</option>
                   ))}
                 </select>
@@ -2358,6 +2376,7 @@ const activitySections: Record<
       { key: "customer_vat_number", label: "CVR-nr." },
       { key: "customer_ean_number", label: "EAN-nr. (offentlig fakturering)" },
       { key: "customer_reference", label: "Kundereference" },
+      { key: "customer_language", label: "Sprog på kundemails", type: "select", options: ["Dansk", "Engelsk"] },
       { key: "policy_no", label: "Police-/forsikringsnr.", legacyOnly: true },
       { key: "contact_name", label: "Kontaktperson" },
       { key: "customer_phone", label: "Telefon" },
@@ -2807,6 +2826,7 @@ function Overview({ a }: { a: Activity }) {
     <div className="detail-grid">
       <section className="detail-main">
         <WarrantyBanner activityId={a.id} />
+        {a.partner_account_id && <AgreementBadge activityId={a.id} />}
         <article className="info-card hero-info">
           <div>
             <span className="kicker">PRODUKT</span>
@@ -3597,7 +3617,7 @@ function StatusModal({
               value={f.status}
               onChange={(e) => set("status", e.target.value)}
             >
-              {lookups?.statuses.map((x) => (
+              {withCurrent(lookups?.settable_statuses || lookups?.statuses, f.status).map((x) => (
                 <option key={x}>{x}</option>
               ))}
             </select>
@@ -3607,7 +3627,7 @@ function StatusModal({
               value={f.queue}
               onChange={(e) => set("queue", e.target.value)}
             >
-              {lookups?.queues.map((x) => (
+              {withCurrent(lookups?.settable_queues || lookups?.queues, f.queue).map((x) => (
                 <option key={x}>{x}</option>
               ))}
             </select>
@@ -3724,7 +3744,7 @@ function StatusModalWorkflow({
               value={f.status}
               onChange={(e) => set("status", e.target.value)}
             >
-              {lookups?.statuses.map((x) => (
+              {withCurrent(lookups?.settable_statuses || lookups?.statuses, f.status).map((x) => (
                 <option key={x}>{x}</option>
               ))}
             </select>
@@ -3741,7 +3761,7 @@ function StatusModalWorkflow({
               value={f.queue}
               onChange={(e) => set("queue", e.target.value)}
             >
-              {lookups?.queues.map((x) => (
+              {withCurrent(lookups?.settable_queues || lookups?.queues, f.queue).map((x) => (
                 <option key={x}>{x}</option>
               ))}
             </select>
@@ -4604,7 +4624,7 @@ function PartsWorkflow({ a, reload }: { a: Activity; reload: () => void }) {
     [error, setError] = useState("");
   useEffect(() => {
     Promise.all([
-      api<any[]>("/part-catalog"),
+      api<any[]>(`/part-catalog?activity_id=${a.id}`),
       api<any[]>("/warehouses"),
       api<any[]>("/suppliers"),
       api<any[]>("/inventory"),
@@ -4683,29 +4703,13 @@ function PartsWorkflow({ a, reload }: { a: Activity; reload: () => void }) {
       </div>
       {show && (
         <form className="part-order-form" onSubmit={add}>
-          <Field label="Vare eller ydelse">
-            <select
-              required
-              value={f.part_catalog_id}
-              onChange={(e) =>
-                setF({
-                  ...f,
-                  part_catalog_id: e.target.value,
-                  source_warehouse_id: "",
-                  unit_price: Number(catalog.find((x) => x.id === Number(e.target.value))?.sales_price || 0),
-                })
-              }
-            >
-              <option value="">Vælg fra katalog…</option>
-              {catalog
-                .filter((x) => x.active)
-                .map((x) => (
-                  <option value={x.id} key={x.id}>
-                    {x.part_number} · {x.description} · {x.part_type === "Ydelse" ? "ydelse" : `total ${x.stock_quantity}`}
-                  </option>
-                ))}
-            </select>
-          </Field>
+          <PartSearchPicker
+            activityId={a.id}
+            value={selected}
+            onPick={(item) =>
+              setF({ ...f, part_catalog_id: String(item.id), source_warehouse_id: "", unit_price: Number(item.price) })
+            }
+          />
           <Field label="Pris ekskl. moms">
             <input type="number" min="0" step="0.01" required value={f.unit_price ?? selected?.sales_price ?? 0} onChange={(e)=>setF({...f,unit_price:Number(e.target.value)})}/>
           </Field>
@@ -5361,7 +5365,7 @@ function QuotesWorkflow({ a, reload }: { a: Activity; reload: () => void }) {
   ]});
   const [form,setForm]=useState<any>(makeBlank()),[show,setShow]=useState(false),[editingId,setEditingId]=useState<number>(),[catalog,setCatalog]=useState<any[]>([]),[templates,setTemplates]=useState<any[]>([]),[error,setError]=useState(""),[notice,setNotice]=useState("");
   const [manualResponse,setManualResponse]=useState<any>(null),[savingResponse,setSavingResponse]=useState(false);
-  useEffect(()=>{Promise.all([api<any[]>("/part-catalog"),api<any[]>("/repair-templates")]).then(([c,t])=>{setCatalog(c);setTemplates(t)}).catch(e=>setError(e.message))},[]);
+  useEffect(()=>{Promise.all([api<any[]>(`/part-catalog?activity_id=${a.id}`),api<any[]>("/repair-templates")]).then(([c,t])=>{setCatalog(c);setTemplates(t)}).catch(e=>setError(e.message))},[]);
   const total=(section:string,lines=form.lines)=>lines.filter((x:any)=>x.outcome_section===section).reduce((n:number,x:any)=>n+Number(x.quantity||0)*Number(x.unit_price||0),0);
   const changeLine=(index:number,key:string,value:any)=>setForm((f:any)=>({...f,lines:f.lines.map((x:any,i:number)=>i===index?{...x,[key]:value}:x)}));
   const catalogText=(p:any)=>[p.part_number,p.ean?`EAN ${p.ean}`:"",p.manufacturer,p.description].filter(Boolean).join(" · ");
@@ -8482,6 +8486,7 @@ function CustomerDialog({
   close: () => void;
   saved: () => void;
 }) {
+  const flags = useOpsFlags();
   const [f, setF] = useState<any>(
       customer || {
         country: "Danmark",
@@ -8532,6 +8537,39 @@ function CustomerDialog({
           </button>
         </div>
         <div className="form-grid">
+          {!customer && (
+            <EconomicCustomerSearch
+              onPick={(c) =>
+                setF((x: any) => ({
+                  ...x,
+                  customer_type: "Erhverv",
+                  name: c.name,
+                  vat_number: c.cvr || x.vat_number,
+                  street: c.address || "",
+                  postal_code: c.zip || "",
+                  city: c.city || "",
+                  country: c.country || "Danmark",
+                  email: c.email || x.email,
+                  phone: c.phone || x.phone,
+                  economic_customer_number: c.customerNumber,
+                }))
+              }
+            />
+          )}
+          {f.economic_customer_number && (
+            <div className="field wide economic-linked">
+              <span>e-conomic</span>
+              <small>Kobles til e-conomic-kunde nr. {f.economic_customer_number} – fakturaer går til samme kunde i e-conomic.</small>
+            </div>
+          )}
+          {flags.english_mails_enabled && (
+            <Field label="Sprog på kundemails">
+              <select value={f.language || "Dansk"} onChange={(e) => set("language", e.target.value)}>
+                <option>Dansk</option>
+                <option>Engelsk</option>
+              </select>
+            </Field>
+          )}
           <Field label="Kundetype">
             <select
               value={f.customer_type || "Erhverv"}
@@ -10674,6 +10712,7 @@ function EmailSettings() {
 }
 
 function CommunicationTemplateSettings(){
+  const flags=useOpsFlags();
   const triggers=[
     ["ONLINE_CREATED","Oprettet online/af partner"],["STORE_RECEIVED","Modtaget eller indskrevet i butik"],["PART_ORDERED","Reservedel bestilt"],["CUSTOMER_CONTACT_REQUIRED","Kunden skal kontakte butikken"],["READY_FOR_PICKUP","Klar til afhentning"],["READY_FOR_PAYMENT","Klar til betaling"],["CLOSED","Sag afsluttet"],["MANUAL","Manuel – vælges når man skriver en mail fra sagen"],
   ];
@@ -10684,7 +10723,7 @@ function CommunicationTemplateSettings(){
   async function save(e:FormEvent){e.preventDefault();setError("");setNotice("");try{await api(editing?`/communication-templates/${editing}`:"/communication-templates",{method:editing?"PATCH":"POST",body:JSON.stringify(f)});setF(blank);setEditing(undefined);setNotice("Beskedskabelonen er gemt.");load()}catch(e:any){setError(e.message)}}
   function edit(t:any){setEditing(t.id);setF({...t,trigger_events:t.trigger_events||[],source_types:t.source_types||["Alle"]});setNotice("");setError("")}
   return <section className="card communication-template-settings"><div className="card-head"><div><h2>Automatiske beskedskabeloner</h2><p>Vælg tekst, kanal og præcis hvilke hændelser der må udløse beskeden. Hver regel sendes højst én gang pr. sag og hændelse.</p></div><MessageSquare/></div>
-    <form onSubmit={save} className="communication-template-form"><div className="form-grid"><Field label="Skabelonnavn"><input required value={f.name} onChange={e=>setF({...f,name:e.target.value})} placeholder="Fx Enhed modtaget"/></Field><Field label="Kanal"><select value={f.channel} onChange={e=>setF({...f,channel:e.target.value})}><option>E-mail</option><option>SMS</option></select></Field>{f.channel==="E-mail"&&<Field label="E-mailemne" wide><input required value={f.subject||""} onChange={e=>setF({...f,subject:e.target.value})} placeholder="Vi har modtaget din {{produkt}} · sag {{sagsnr}}"/></Field>}<Field label="Beskedtekst" wide><textarea required rows={6} value={f.body} onChange={e=>setF({...f,body:e.target.value})} placeholder="Hej {{kunde}} ..."/></Field></div>
+    <form onSubmit={save} className="communication-template-form"><div className="form-grid"><Field label="Skabelonnavn"><input required value={f.name} onChange={e=>setF({...f,name:e.target.value})} placeholder="Fx Enhed modtaget"/></Field><Field label="Kanal"><select value={f.channel} onChange={e=>setF({...f,channel:e.target.value})}><option>E-mail</option><option>SMS</option></select></Field>{f.channel==="E-mail"&&<Field label="E-mailemne" wide><input required value={f.subject||""} onChange={e=>setF({...f,subject:e.target.value})} placeholder="Vi har modtaget din {{produkt}} · sag {{sagsnr}}"/></Field>}<Field label="Beskedtekst" wide><textarea required rows={6} value={f.body} onChange={e=>setF({...f,body:e.target.value})} placeholder="Hej {{kunde}} ..."/></Field>{flags.english_mails_enabled&&f.channel!=="SMS"&&<><Field label="Engelsk emne (valgfri)" wide><input value={f.subject_en||""} onChange={e=>setF({...f,subject_en:e.target.value})} placeholder="Fx Your {{produkt}} is ready – case {{sagsnr}}"/></Field><Field label="Engelsk tekst (bruges når sagen er sat til Engelsk)" wide><textarea rows={5} value={f.body_en||""} onChange={e=>setF({...f,body_en:e.target.value})} placeholder="Hi {{kunde}} ..."/></Field></>}</div>
       <div className="template-placeholder-help"><b>Felter i teksten</b><code>{"{{kunde}}"}</code><code>{"{{produkt}}"}</code><code>{"{{sagsnr}}"}</code><code>{"{{status}}"}</code><code>{"{{butik}}"}</code><code>{"{{serienummer}}"}</code><code>{"{{tracking}}"}</code><code>{"{{statuslink}}"}</code><code>{"{{firma}}"}</code></div>
       <div className="template-rule-grid"><fieldset><legend>Send under disse omstændigheder</legend>{triggers.map(([value,label])=><label key={value}><input type="checkbox" checked={f.trigger_events.includes(value)} onChange={()=>toggle("trigger_events",value)}/><span>{label}</span></label>)}</fieldset><fieldset><legend>Gælder for indgang</legend>{[["Alle","Alle sager"],["Online kunde","Online kunde"],["Walk-in","Walk-in / butik"],["Partner","Partner"]].map(([value,label])=><label key={value}><input type="checkbox" checked={f.source_types.includes(value)} onChange={()=>toggle("source_types",value)}/><span>{label}</span></label>)}</fieldset><label className="template-active"><input type="checkbox" checked={!!f.active} onChange={e=>setF({...f,active:e.target.checked})}/><span><b>Aktiv regel</b><small>Deaktivér uden at slette historikken</small></span></label></div>
       {f.channel==="SMS"&&<div className="integration-note"><MessageSquare/><div><b>SMS-skabelonen gemmes, men sendes ikke endnu</b><span>Den bliver først aktiv som kanal på sager, når en SMS-gateway er konfigureret.</span></div></div>}
@@ -12494,6 +12533,7 @@ function SettingsPage({ user }: { user: User }) {
           <CommunicationTemplateSettings />
         </>
       )}
+      {allowed(user, "finance.view") && <PriceAgreementSettings canEdit={canFinanceSettings} />}
       {canFinanceSettings && (
         <>
           <StripeSettings />

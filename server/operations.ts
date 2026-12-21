@@ -19,6 +19,9 @@ export type OperationsSettings = {
   stale_ready_pickup_days: number;
   alert_emails: string;
   alert_hour: number;
+  parts_reminder_enabled: boolean;
+  parts_reminder_days: number;
+  english_mails_enabled: boolean;
 };
 const defaults: OperationsSettings = {
   public_status_enabled: true,
@@ -28,6 +31,9 @@ const defaults: OperationsSettings = {
   stale_ready_pickup_days: 30,
   alert_emails: "",
   alert_hour: 7,
+  parts_reminder_enabled: false,
+  parts_reminder_days: 3,
+  english_mails_enabled: false,
 };
 let cached: OperationsSettings = { ...defaults };
 export const operationsSettings = () => cached;
@@ -71,6 +77,9 @@ function normalize(s: any): OperationsSettings {
     stale_ready_pickup_days: int(s.stale_ready_pickup_days, 1, 365, defaults.stale_ready_pickup_days),
     alert_emails: String(s.alert_emails || "").split(/[,;\s]+/).filter((x) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)).slice(0, 10).join(", "),
     alert_hour: int(s.alert_hour, 0, 23, defaults.alert_hour),
+    parts_reminder_enabled: !!s.parts_reminder_enabled,
+    parts_reminder_days: int(s.parts_reminder_days, 1, 90, defaults.parts_reminder_days),
+    english_mails_enabled: !!s.english_mails_enabled,
   };
 }
 
@@ -241,6 +250,8 @@ export function registerOperationsRoutes(app: Express, h: Helpers) {
     });
   });
 
+  // Flag som alle medarbejdere må se (fx om engelske kundemails er slået til)
+  app.get("/api/operations/flags", requireAuth, (_req, res) => res.json({ english_mails_enabled: cached.english_mails_enabled }));
   // Indstillinger
   app.get("/api/operations/settings", requireAuth, requirePermission("settings.manage"), async (_req, res) => {
     const last = (await query("SELECT last_alert_date FROM operations_settings WHERE id=1")).rows[0];

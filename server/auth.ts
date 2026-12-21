@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import type { Request, Response, NextFunction } from "express";
 import { query } from "./db.js";
 
-declare global { namespace Express { interface Request { user?: { id: number; name: string; email: string; role: string; store_id?:number; default_warehouse_id?:number; warehouse_locked:boolean; store_scoped?:boolean; permissions:string[]; vankit_ids?:number[]; profile_id?:number|null; profile_name?:string|null; hidden_menus?:string[] } } } }
+declare global { namespace Express { interface Request { user?: { id: number; name: string; email: string; role: string; store_id?:number; default_warehouse_id?:number; warehouse_locked:boolean; store_scoped?:boolean; permissions:string[]; vankit_ids?:number[]; profile_id?:number|null; profile_name?:string|null; hidden_menus?:string[]; allowed_statuses?:string[]; allowed_queues?:string[] } } } }
 const secret = process.env.SESSION_SECRET || "development-secret";
 const digest = (token: string) => crypto.createHmac("sha256", secret).update(token).digest("hex");
 export const sessionDigest = digest;
@@ -15,7 +15,7 @@ export async function createSession(userId: number, res: Response) {
 // Brugerens rettigheder = egne tildelte rettigheder + rettighedsprofilens rettigheder.
 // Skjulte menupunkter kommer fra profilen (gælder ikke administratorer).
 const sessionUserSelect = `SELECT u.id,u.name,u.email,u.role,u.store_id,u.default_warehouse_id,u.warehouse_locked,u.store_scoped,u.profile_id,pp.name profile_name,
-  COALESCE(pp.hidden_menus,'{}') hidden_menus,
+  COALESCE(pp.hidden_menus,'{}') hidden_menus,COALESCE(pp.allowed_statuses,'{}') allowed_statuses,COALESCE(pp.allowed_queues,'{}') allowed_queues,
   COALESCE((SELECT array_agg(DISTINCT x) FROM (SELECT up.permission x FROM user_permissions up WHERE up.user_id=u.id AND up.allowed UNION SELECT unnest(pp.permissions)) z),'{}') permissions,
   COALESCE((SELECT array_agg(w.id) FROM warehouses w WHERE w.assigned_user_id=u.id AND w.active),'{}') vankit_ids`;
 /** Samme brugerobjekt som /api/me – bruges ved login. */

@@ -31,6 +31,7 @@ import { company, companyAddressLines, companyBankLine, companyLogoBuffer, initE
 import { consumeReservedActivityParts } from "./inventory.js";
 import { initOperations, registerOperationsRoutes, startStaleAlertTimer, sendSms, operationsSettings } from "./operations.js";
 import { verifyTotp } from "./totp.js";
+import { initBusiness, registerBusinessRoutes, startPartsReminderTimer, assertStatusQueueAllowed, activeAgreement, agreementForActivity, agreedPrices } from "./business.js";
 import {
   ensureRepairMatrixAssets,
   matrixSyncRunning,
@@ -94,6 +95,7 @@ app.get("/api/health", async (_req, res) => {
 
 const activityWritable = [
   "customer_id",
+  "customer_language",
   "warranty_parent_activity_id",
   "intake_source",
   "serial_number",
@@ -376,6 +378,29 @@ async function activeEconomicIntegration() {
   if (missing.length) throw new Error(`e-conomic mangler: ${missing.join(", ")}`);
   return integration;
 }
+/** Søg kunder i e-conomic (navn, CVR eller kundenummer) – bruges ved oprettelse af kunder i CSM. */
+async function economicCustomerSearch(q: string) {
+  const integration = (await query("SELECT * FROM accounting_integrations WHERE enabled AND provider='e-conomic' ORDER BY id LIMIT 1")).rows[0];
+  if (!integration) throw new Error("e-conomic er ikke forbundet (Indstillinger › Økonomi)");
+  const digits = q.replace(/\D/g, ""), text = q.trim().slice(0, 100);
+  const filters = new Set<string>();
+  if (digits.length === 8) filters.add(`corporateIdentificationNumber$eq:${digits}`);
+  if (digits && digits.length <= 9 && digits === text) filters.add(`customerNumber$eq:${digits}`);
+  if (!/^\d+$/.test(text)) filters.add(`name$like:*${economicFilterValue(text)}*`);
+  const found = new Map<number, any>();
+  for (const filter of filters) {
+    const r = await economicRequest(integration, `/customers?filter=${encodeURIComponent(filter)}&pagesize=10`);
+    for (const c of r?.collection || []) found.set(Number(c.customerNumber), c);
+  }
+  const linked = new Map<number, number>(
+    (await query("SELECT economic_customer_number,id FROM customers WHERE economic_customer_number = ANY($1::int[])", [[...found.keys()]])).rows.map((x: any) => [Number(x.economic_customer_number), Number(x.id)]),
+  );
+  return [...found.values()].slice(0, 15).map((c: any) => ({
+    customerNumber: c.customerNumber, name: c.name, address: c.address || null, zip: c.zip || null, city: c.city || null, country: c.country || null,
+    email: c.email || null, phone: c.mobilePhone || c.telephoneAndFaxNumber || null, cvr: c.corporateIdentificationNumber || null, ean: c.ean || null,
+    barred: !!c.barred, csm_customer_id: linked.get(Number(c.customerNumber)) || null,
+  }));
+}
 async function ensureEconomicCustomer(integration: any, invoice: any) {
   if (invoice.economic_customer_number) {
     try {
@@ -512,6 +537,17 @@ async function mailIdentityForActivity(activityId: number): Promise<MailIdentity
   const p = r.rows[0];
   return p ? { fromName: p.mail_from_name || null, replyTo: p.mail_reply_to || null } : {};
 }
+/** Engelske kundemails: kun når det er slået til under Indstillinger › Drift og sagen er sat til Engelsk. */
+function useEnglish(activity: any) {
+  return operationsSettings().english_mails_enabled && activity?.customer_language === "Engelsk";
+}
+const englishStatus: Record<string, string> = {
+  Ny: "Registered", "Under diagnose": "Under diagnosis", "Afventer reservedel": "Waiting for spare part", "Afventer kunde": "Waiting for your reply",
+  "Afventer betaling": "Waiting for payment", "Klar til afhentning": "Ready for pick-up", Afsluttet: "Completed",
+};
+function englishValues(values: Record<string, string>) {
+  return { ...values, kunde: values.kunde === "kunde" ? "customer" : values.kunde, produkt: values.produkt === "enhed" ? "device" : values.produkt, status: englishStatus[values.status] || values.status };
+}
 /** Flettefelter til beskedskabeloner. {{statuslink}} er kundens link til sagsstatus. */
 function messageTemplateValues(activity: any) {
   const base = String(process.env.PUBLIC_BASE_URL || "").replace(/\/$/, "");
@@ -542,7 +578,8 @@ async function dispatchAutomaticMessages(activityId:number, triggerEvent:string,
     if(channel==="SMS"&&!activity.sms_notifications_enabled) continue;
     const recipient=channel==="E-mail"?activity.contact_email:activity.contact_phone;
     if(!recipient) continue;
-    const subject=renderCommunicationTemplate(t.subject||`Status på sag ${activity.id}`,values),body=renderCommunicationTemplate(t.body,values);
+    const english=useEnglish(activity)&&!!String(t.body_en||"").trim(),vals=english?englishValues(values):values;
+    const subject=renderCommunicationTemplate((english?t.subject_en:null)||t.subject||`Status på sag ${activity.id}`,vals),body=renderCommunicationTemplate(english?t.body_en:t.body,vals);
     const inserted=await query("INSERT INTO communication_deliveries(activity_id,template_id,trigger_event,channel,recipient,subject,body,status) VALUES($1,$2,$3,$4,$5,$6,$7,'Klargjort') ON CONFLICT(activity_id,template_id,trigger_event) DO NOTHING RETURNING id",[activity.id,t.id,triggerEvent,channel,recipient,subject,body]);
     if(!inserted.rowCount) continue;
     let status="Afsendt",errorMessage:string|null=null;
@@ -1716,7 +1753,7 @@ app.get("/api/overview", requireAuth, async (req, res) => {
   };
   res.json({ items, summary });
 });
-app.get("/api/lookups", requireAuth, async (_req, res) => {
+app.get("/api/lookups", requireAuth, async (req, res) => {
   const [customers, users, stores, vendors, partners, teams, master] =
     await Promise.all([
       query("SELECT * FROM customers WHERE active ORDER BY name"),
@@ -1743,7 +1780,7 @@ app.get("/api/lookups", requireAuth, async (_req, res) => {
       .map((x) => x.name);
     return rows.length ? rows : fallback;
   };
-  res.json({
+  const lookupResult: any = {
     customers: customers.rows,
     users: users.rows,
     stores: stores.rows,
@@ -1788,7 +1825,13 @@ app.get("/api/lookups", requireAuth, async (_req, res) => {
     errorCodes: values("error_code", []),
     carriers: values("carrier", []),
     masterData: master.rows,
-  });
+  };
+  // Statusser/køer som medarbejderen må sætte (rettighedsprofil). Tom profil-liste = alle.
+  const u: any = req.user;
+  const limit = (all: string[], allowed?: string[]) => (u?.role === "admin" || !allowed?.length ? all : all.filter((x) => allowed.includes(x)));
+  lookupResult.settable_statuses = limit(lookupResult.statuses, u?.allowed_statuses);
+  lookupResult.settable_queues = limit(lookupResult.queues, u?.allowed_queues);
+  res.json(lookupResult);
 });
 app.get("/api/activities", requireAuth, async (req, res) => {
   const values: any[] = [];
@@ -1928,6 +1971,22 @@ app.post("/api/activities", requireAuth, async (req, res) => {
     payment_type:
       b.payment_type || defaults.payment_type || "Garanti/Reklamation",
   };
+  try {
+    assertStatusQueueAllowed(req.user, payload.status, payload.queue);
+  } catch (e: any) {
+    return res.status(e.status || 400).json({ error: e.message });
+  }
+  // Prisaftale: partnerens aftalte timepris bruges på nye sager
+  if (payload.partner_account_id && b.labor_rate == null) {
+    const agreement = await activeAgreement(Number(payload.partner_account_id));
+    if (agreement?.labor_rate != null) payload.labor_rate = Number(agreement.labor_rate);
+  }
+  // Sprog på kundemails arves fra kunden, hvis det ikke er valgt på sagen
+  if (!b.customer_language && payload.customer_id) {
+    const c = (await query("SELECT language FROM customers WHERE id=$1", [Number(payload.customer_id)])).rows[0];
+    if (c?.language) payload.customer_language = c.language;
+  }
+  if (!["Dansk", "Engelsk"].includes(String(payload.customer_language || "Dansk"))) payload.customer_language = "Dansk";
   payload.intake_delivery_method =
     payload.intake_delivery_method || "Indleveres i butik";
   payload.intake_label_requested =
@@ -2130,6 +2189,13 @@ app.patch("/api/activities/:id", requireAuth, async (req, res) => {
     if (Number.isFinite(expected) && Number(cur.ms) !== expected)
       return res.status(409).json({ error: "Sagen er ændret af en anden, siden du åbnede den. Genindlæs sagen og indtast ændringerne igen." });
   }
+  try {
+    assertStatusQueueAllowed(req.user, req.body.status, req.body.queue);
+  } catch (e: any) {
+    return res.status(e.status || 400).json({ error: e.message });
+  }
+  if (req.body.customer_language != null && !["Dansk", "Engelsk"].includes(String(req.body.customer_language)))
+    return res.status(400).json({ error: "Sprog skal være Dansk eller Engelsk" });
   const entries = Object.entries(req.body)
     .filter(
       ([k]) =>
@@ -2228,6 +2294,11 @@ app.post("/api/activities/:id/status", requireAuth, async (req, res, next) => {
   res.status(204).end();
 });
 app.post("/api/activities/:id/status", requireAuth, async (req, res) => {
+  try {
+    assertStatusQueueAllowed(req.user, req.body.status, req.body.queue);
+  } catch (e: any) {
+    return res.status(e.status || 400).json({ error: e.message });
+  }
   const id = Number(req.params.id),
     b = req.body,
     current = await query("SELECT * FROM activities WHERE id=$1", [id]);
@@ -2403,6 +2474,10 @@ app.post("/api/activities/:id/parts", requireAuth, async (req, res) => {
     return res
       .status(400)
       .json({ error: "Varen eller ydelsen findes ikke i kataloget" });
+  // Pris: angivet pris, ellers partnerens aftalepris, ellers listepris
+  const unitPrice = Number(
+    b.unit_price ?? (await agreedPrices(await agreementForActivity(activityId), [catalog])).get(Number(catalog.id)) ?? catalog.sales_price ?? 0,
+  );
   if (catalog.part_type === "Ydelse") {
     const seq = await query("SELECT nextval('parts_id_seq')::int id"),
       id = seq.rows[0].id,
@@ -2416,7 +2491,7 @@ app.post("/api/activities/:id/parts", requireAuth, async (req, res) => {
           catalog.part_number,
           catalog.description,
           qty,
-          Number(b.unit_price ?? catalog.sales_price ?? 0),
+          unitPrice,
           reference,
           b.note || null,
           req.user!.id,
@@ -2427,7 +2502,7 @@ app.post("/api/activities/:id/parts", requireAuth, async (req, res) => {
       [
         activityId,
         `Ydelse tilføjet · ${catalog.description}`,
-        `${qty} × ${Number(b.unit_price ?? catalog.sales_price ?? 0).toFixed(2)} kr. ekskl. moms`,
+        `${qty} × ${unitPrice.toFixed(2)} kr. ekskl. moms`,
         JSON.stringify({ part_id: id, action: "service" }),
         req.user!.id,
       ],
@@ -2522,7 +2597,7 @@ app.post("/api/activities/:id/parts", requireAuth, async (req, res) => {
           catalog.part_number,
           catalog.description,
           qty,
-          Number(b.unit_price ?? catalog.sales_price ?? 0),
+          unitPrice,
           status,
           b.reference || null,
           b.note || null,
@@ -3204,7 +3279,7 @@ app.post(
   async (req, res) => {
     const action = String(req.body.action || "").toLowerCase(),
       found = await query(
-        "SELECT q.*,a.id activity_number,a.payment_method,COALESCE((SELECT sum(quantity*unit_price) FROM quote_lines WHERE quote_id=q.id AND outcome_section='accepted'),0)::numeric accepted_total,COALESCE((SELECT sum(quantity*unit_price) FROM quote_lines WHERE quote_id=q.id AND outcome_section='rejected'),0)::numeric rejected_total FROM quotes q JOIN activities a ON a.id=q.activity_id WHERE q.id=$1",
+        "SELECT q.*,a.id activity_number,a.payment_method,a.customer_language,COALESCE((SELECT sum(quantity*unit_price) FROM quote_lines WHERE quote_id=q.id AND outcome_section='accepted'),0)::numeric accepted_total,COALESCE((SELECT sum(quantity*unit_price) FROM quote_lines WHERE quote_id=q.id AND outcome_section='rejected'),0)::numeric rejected_total FROM quotes q JOIN activities a ON a.id=q.activity_id WHERE q.id=$1",
         [Number(req.params.id)],
       );
     if (!found.rowCount)
@@ -3219,13 +3294,23 @@ app.post(
       const rawToken = crypto.randomBytes(32).toString("base64url"), tokenHash = crypto.createHash("sha256").update(rawToken).digest("hex");
       const publicBase = process.env.PUBLIC_BASE_URL || `${req.protocol}://${req.get("host")}`;
       const responseUrl = `${publicBase}/prisoverslag/${rawToken}`;
-      const body = [
-        q.text || `Prisoverslag vedrørende aktivitet ${q.activity_id}`,
-        `Ved accept, ekskl. moms: ${Number(q.accepted_total).toFixed(2)} DKK`,
-        Number(q.rejected_total) ? `Ved afvisning, ekskl. moms: ${Number(q.rejected_total).toFixed(2)} DKK` : null,
-        `Gyldigt til: ${q.valid_until || "ikke angivet"}`,
-        `Svar sikkert på prisoverslaget her:\n${responseUrl}`,
-      ].filter(Boolean).join("\n\n");
+      const english = useEnglish(q);
+      const body = (english
+        ? [
+            q.text || `Quote for repair case ${q.activity_id}`,
+            `If accepted, excl. VAT: ${Number(q.accepted_total).toFixed(2)} DKK`,
+            Number(q.rejected_total) ? `If declined, excl. VAT: ${Number(q.rejected_total).toFixed(2)} DKK` : null,
+            `Valid until: ${q.valid_until || "not specified"}`,
+            `Please reply securely to the quote here:\n${responseUrl}`,
+          ]
+        : [
+            q.text || `Prisoverslag vedrørende aktivitet ${q.activity_id}`,
+            `Ved accept, ekskl. moms: ${Number(q.accepted_total).toFixed(2)} DKK`,
+            Number(q.rejected_total) ? `Ved afvisning, ekskl. moms: ${Number(q.rejected_total).toFixed(2)} DKK` : null,
+            `Gyldigt til: ${q.valid_until || "ikke angivet"}`,
+            `Svar sikkert på prisoverslaget her:\n${responseUrl}`,
+          ]
+      ).filter(Boolean).join("\n\n");
       try {
         const pdf = await quotePdf(q.id);
         await sendConfiguredMail(recipient, q.title, body, pdf ? [{ filename: `prisoverslag-${q.id}.pdf`, content: pdf.buffer, contentType: "application/pdf" }] : [], {}, await mailIdentityForActivity(Number(q.activity_id)));
@@ -3479,9 +3564,13 @@ app.get("/api/activities/:id/message-templates", requireAuth, async (req, res) =
   const activity = id ? (await query("SELECT a.*,COALESCE(NULLIF(a.customer_name_snapshot,''),c.name,'Kunde') customer_name,COALESCE(s.name,'') store_name FROM activities a LEFT JOIN customers c ON c.id=a.customer_id LEFT JOIN stores s ON s.id=COALESCE(a.store_id,a.intake_store_id) WHERE a.id=$1", [id])).rows[0] : null;
   if (!activity) return res.status(404).json({ error: "Sagen findes ikke" });
   const values = messageTemplateValues(activity);
-  const templates = (await query("SELECT id,name,subject,body,trigger_events FROM communication_templates WHERE active AND channel='E-mail' ORDER BY name")).rows
+  const templates = (await query("SELECT id,name,subject,body,subject_en,body_en,trigger_events FROM communication_templates WHERE active AND channel='E-mail' ORDER BY name")).rows
     .filter((t: any) => String(t.trigger_events).split(",").map((x: string) => x.trim()).includes("MANUAL"));
-  res.json(templates.map((t: any) => ({ id: t.id, name: t.name, subject: renderCommunicationTemplate(t.subject || "", values), body: renderCommunicationTemplate(t.body, values) })));
+  const english = useEnglish(activity), ev = englishValues(values);
+  res.json(templates.map((t: any) => {
+    const en = english && !!String(t.body_en || "").trim();
+    return { id: t.id, name: t.name + (en ? " (engelsk)" : ""), language: en ? "Engelsk" : "Dansk", subject: renderCommunicationTemplate((en ? t.subject_en : null) || t.subject || "", en ? ev : values), body: renderCommunicationTemplate(en ? t.body_en : t.body, en ? ev : values) };
+  }));
 });
 app.post("/api/activities/:id/messages", requireAuth, async (req, res) => {
   const b = req.body, activityId = validId(req.params.id);
@@ -3737,7 +3826,7 @@ app.post("/api/customers", requireAuth, async (req, res) => {
   if (!b.name?.trim())
     return res.status(400).json({ error: "Kundenavn er påkrævet" });
   const r = await query(
-    "INSERT INTO customers(customer_number,name,customer_type,vat_number,contact_name,email,phone,street,postal_code,city,country,notes) VALUES(COALESCE(NULLIF($1,''),'K-'||lpad(nextval('customers_id_seq')::text,5,'0')),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING *",
+    "INSERT INTO customers(customer_number,name,customer_type,vat_number,contact_name,email,phone,street,postal_code,city,country,notes,language,economic_customer_number) VALUES(COALESCE(NULLIF($1,''),'K-'||lpad(nextval('customers_id_seq')::text,5,'0')),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING *",
     [
       b.customer_number || "",
       b.name,
@@ -3751,8 +3840,11 @@ app.post("/api/customers", requireAuth, async (req, res) => {
       b.city || null,
       b.country || "Danmark",
       b.notes || null,
+      b.language === "Engelsk" ? "Engelsk" : "Dansk",
+      Number.isInteger(Number(b.economic_customer_number)) && Number(b.economic_customer_number) > 0 ? Number(b.economic_customer_number) : null,
     ],
-  );
+  ).catch((e: any) => (e.code === "23505" ? null : Promise.reject(e)));
+  if (!r) return res.status(409).json({ error: "Kunden findes allerede (samme kundenummer eller e-conomic-kundenummer)" });
   res.status(201).json(r.rows[0]);
 });
 app.patch("/api/customers/:id", requireAuth, async (req, res) => {
@@ -3770,7 +3862,10 @@ app.patch("/api/customers/:id", requireAuth, async (req, res) => {
     "country",
     "notes",
     "active",
+    "language",
   ];
+  if (req.body.language != null && !["Dansk", "Engelsk"].includes(String(req.body.language)))
+    return res.status(400).json({ error: "Sprog skal være Dansk eller Engelsk" });
   const entries = Object.entries(req.body).filter(([k]) => allowed.includes(k));
   if (!entries.length)
     return res.status(400).json({ error: "Ingen gyldige felter" });
@@ -3789,6 +3884,12 @@ app.get("/api/part-catalog", requireAuth, async (req, res) => {
     "SELECT p.*,(SELECT name FROM suppliers WHERE id=p.preferred_supplier_id) preferred_supplier_name,COALESCE(sum(s.quantity),0)::int movement_total,count(s.id)::int movement_count FROM part_catalog p LEFT JOIN stock_movements s ON s.part_catalog_id=p.id WHERE ($1='%%' OR p.part_number ILIKE $1 OR p.ean ILIKE $1 OR p.description ILIKE $1 OR p.manufacturer ILIKE $1 OR p.supplier_part_number ILIKE $1) AND ($2 OR p.active) GROUP BY p.id ORDER BY p.active DESC,p.description",
     [search, String(req.query.all || "") === "true"],
   );
+  // Med ?activity_id= vises partnerens aftalepris som salgspris (listeprisen i list_price)
+  const agreement = await agreementForActivity(validId(req.query.activity_id));
+  if (agreement) {
+    const prices = await agreedPrices(agreement, r.rows);
+    for (const row of r.rows) if (prices.has(Number(row.id))) Object.assign(row, { list_price: row.sales_price, sales_price: prices.get(Number(row.id)), agreement_price: true });
+  }
   res.json(
     hasPermission(req.user, "finance.view")
       ? r.rows
@@ -4288,13 +4389,13 @@ app.post("/api/communication-templates",requireAuth,requirePermission("settings.
   const b=req.body,channel=b.channel==="SMS"?"SMS":"E-mail",events=Array.isArray(b.trigger_events)?b.trigger_events.filter((x:any)=>templateTriggers.includes(x)):[],sources=Array.isArray(b.source_types)?b.source_types.filter((x:any)=>["Alle","Online kunde","Walk-in","Partner"].includes(x)):[];
   if(!String(b.name||'').trim()||!String(b.body||'').trim()||!events.length)return res.status(400).json({error:"Navn, beskedtekst og mindst én hændelse er påkrævet"});
   if(channel==="E-mail"&&!String(b.subject||'').trim())return res.status(400).json({error:"E-mailskabeloner skal have et emne"});
-  const r=await query("INSERT INTO communication_templates(name,channel,subject,body,trigger_events,source_types,active,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",[String(b.name).trim(),channel,b.subject||null,String(b.body).trim(),events.join(','),(sources.length?sources:["Alle"]).join(','),b.active!==false,req.user!.id]);res.status(201).json(r.rows[0]);
+  const r=await query("INSERT INTO communication_templates(name,channel,subject,body,trigger_events,source_types,active,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING *",[String(b.name).trim(),channel,b.subject||null,String(b.body).trim(),events.join(','),(sources.length?sources:["Alle"]).join(','),b.active!==false,req.user!.id]);await query("UPDATE communication_templates SET subject_en=$1,body_en=$2 WHERE id=$3",[String(b.subject_en||"").trim()||null,String(b.body_en||"").trim()||null,r.rows[0].id]);res.status(201).json({...r.rows[0],subject_en:String(b.subject_en||"").trim()||null,body_en:String(b.body_en||"").trim()||null});
 });
 app.patch("/api/communication-templates/:id",requireAuth,requirePermission("settings.manage"),async(req,res)=>{
   const b=req.body,events=Array.isArray(b.trigger_events)?b.trigger_events.filter((x:any)=>templateTriggers.includes(x)):null,sources=Array.isArray(b.source_types)?b.source_types.filter((x:any)=>["Alle","Online kunde","Walk-in","Partner"].includes(x)):null;
   if(events&&!events.length)return res.status(400).json({error:"Vælg mindst én hændelse"});
   const r=await query("UPDATE communication_templates SET name=COALESCE(NULLIF($1,''),name),channel=COALESCE($2,channel),subject=CASE WHEN $3::boolean THEN $4 ELSE subject END,body=COALESCE(NULLIF($5,''),body),trigger_events=COALESCE($6,trigger_events),source_types=COALESCE($7,source_types),active=COALESCE($8,active),updated_at=now() WHERE id=$9 RETURNING *",[b.name||null,b.channel||null,Object.prototype.hasOwnProperty.call(b,'subject'),b.subject||null,b.body||null,events?.join(',')||null,sources?(sources.length?sources:["Alle"]).join(','):null,b.active??null,Number(req.params.id)]);
-  if(!r.rowCount)return res.status(404).json({error:"Skabelonen findes ikke"});res.json(r.rows[0]);
+  if(!r.rowCount)return res.status(404).json({error:"Skabelonen findes ikke"});if(Object.prototype.hasOwnProperty.call(b,"subject_en")||Object.prototype.hasOwnProperty.call(b,"body_en")){const en=await query("UPDATE communication_templates SET subject_en=$1,body_en=$2 WHERE id=$3 RETURNING *",[String(b.subject_en||"").trim()||null,String(b.body_en||"").trim()||null,r.rows[0].id]);return res.json(en.rows[0]);}res.json(r.rows[0]);
 });
 
 app.get(
@@ -7445,6 +7546,13 @@ app.patch("/api/users/:id", requireAuth, async (req, res) => {
 });
 
 registerExtensionRoutes(app, { pdfBuffer, pdfTitle, canOperateWarehouse });
+registerBusinessRoutes(app, {
+  validId,
+  sendMail: (to, subject, body) => sendConfiguredMail(to, subject, body),
+  publicBaseUrl: () => String(process.env.PUBLIC_BASE_URL || "").replace(/\/$/, ""),
+  partsReminderDays: () => operationsSettings().parts_reminder_days,
+  economicCustomerSearch,
+});
 registerOperationsRoutes(app, {
   rateLimit,
   validId,
@@ -7542,11 +7650,19 @@ initializeDatabase()
   .then(() => initExtensions())
   .then(() => initSupplierReturns())
   .then(() => initOperations())
+  .then(() => initBusiness())
   .then(() => {
     app.listen(port, () =>
       console.log(`FixPhone CSM kører på http://localhost:${port}`),
     );
     void processEconomicTransferQueue();
+    startPartsReminderTimer({
+      enabled: () => operationsSettings().parts_reminder_enabled,
+      hour: () => operationsSettings().alert_hour,
+      days: () => operationsSettings().parts_reminder_days,
+      sendMail: (to, subject, body) => sendConfiguredMail(to, subject, body),
+      baseUrl: String(process.env.PUBLIC_BASE_URL || "").replace(/\/$/, ""),
+    });
     startStaleAlertTimer((to, subject, body) => sendConfiguredMail(to, subject, body), String(process.env.PUBLIC_BASE_URL || "").replace(/\/$/, ""));
     const economicQueueTimer = setInterval(() => void processEconomicTransferQueue(), process.env.NODE_ENV !== "production" && Number(process.env.ECONOMIC_QUEUE_INTERVAL_MS) > 0 ? Number(process.env.ECONOMIC_QUEUE_INTERVAL_MS) : 30_000);
     economicQueueTimer.unref();

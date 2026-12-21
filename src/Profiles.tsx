@@ -63,7 +63,16 @@ export function ProfileSettings({ onChanged }: { onChanged?: () => void }) {
                   <small>{p.description}</small>
                 </td>
                 <td>{p.permissions.length ? p.permissions.map(label).join(", ") : "Kun læse- og standardadgang"}</td>
-                <td>{p.hidden_menus.length ? p.hidden_menus.map((m: string) => catalog?.menus.find((x) => x.key === m)?.label || m).join(", ") : "Ingen"}</td>
+                <td>
+                  {p.hidden_menus.length ? p.hidden_menus.map((m: string) => catalog?.menus.find((x) => x.key === m)?.label || m).join(", ") : "Ingen"}
+                  {(p.allowed_statuses?.length > 0 || p.allowed_queues?.length > 0) && (
+                    <small>
+                      {p.allowed_statuses?.length ? `Status: ${p.allowed_statuses.join(", ")}` : ""}
+                      {p.allowed_statuses?.length && p.allowed_queues?.length ? " · " : ""}
+                      {p.allowed_queues?.length ? `Køer: ${p.allowed_queues.join(", ")}` : ""}
+                    </small>
+                  )}
+                </td>
                 <td>{p.user_count}</td>
                 <td className="row-actions" onClick={(e) => e.stopPropagation()}>
                   <XButton kind="secondary" onClick={() => setEditing(p)}>
@@ -95,8 +104,18 @@ export function ProfileSettings({ onChanged }: { onChanged?: () => void }) {
 }
 
 function ProfileDialog({ profile, catalog, close, saved }: { profile: any; catalog: Catalog; close: () => void; saved: () => void }) {
-  const [f, setF] = useState({ name: profile.name, description: profile.description || "", permissions: [...profile.permissions] as string[], hidden_menus: [...profile.hidden_menus] as string[] }),
+  const [f, setF] = useState({ name: profile.name, description: profile.description || "", permissions: [...profile.permissions] as string[], hidden_menus: [...profile.hidden_menus] as string[], allowed_statuses: [...(profile.allowed_statuses || [])] as string[], allowed_queues: [...(profile.allowed_queues || [])] as string[] }),
+    [lookups, setLookups] = useState<any>(),
     [error, setError] = useState("");
+  useEffect(() => {
+    api<any>("/lookups").then(setLookups).catch(() => {});
+  }, []);
+  const toggleAllowed = (list: "allowed_statuses" | "allowed_queues", all: string[], key: string, on: boolean) => {
+    // Tom liste = alle tilladt. Første fravalg gør listen eksplicit.
+    const current = f[list].length ? f[list] : all;
+    const next = on ? [...new Set([...current, key])] : current.filter((x) => x !== key);
+    setF({ ...f, [list]: next.length === all.length ? [] : next });
+  };
   const toggle = (list: "permissions" | "hidden_menus", key: string, on: boolean) =>
     setF({ ...f, [list]: on ? [...f[list], key] : f[list].filter((x) => x !== key) });
   async function save() {
@@ -164,6 +183,23 @@ function ProfileDialog({ profile, catalog, close, saved }: { profile: any; catal
               </label>
             ))}
           </div>
+          {lookups && (["allowed_statuses", "allowed_queues"] as const).map((list) => {
+            const all: string[] = list === "allowed_statuses" ? lookups.statuses.filter((x: string) => x !== "Afsluttet").concat("Afsluttet") : lookups.queues;
+            return (
+              <div key={list}>
+                <h3 className="dialog-sub">{list === "allowed_statuses" ? "Må sætte status" : "Må lægge sager i kø"}</h3>
+                <div className="permission-list menu-list">
+                  {[...new Set(all)].map((x) => (
+                    <label key={x}>
+                      <input type="checkbox" checked={!f[list].length || f[list].includes(x)} onChange={(e) => toggleAllowed(list, [...new Set(all)], x, e.target.checked)} />
+                      <span><b>{x}</b></span>
+                    </label>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+          <p className="scan-idle">Status og kø: alle markeret = ingen begrænsning. Administratorer er aldrig begrænset.</p>
           <p className="scan-idle">Skjulte menupunkter fjernes fra menuen. Hvad medarbejderen må se og ændre, styres af rettighederne ovenfor og evt. “Kun egen butiks sager”.</p>
         </div>
         <Notice error={error} />

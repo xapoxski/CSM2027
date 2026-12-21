@@ -94,7 +94,9 @@ function cleanProfile(b: any) {
   const badMenu = hidden.filter((m) => !MENU_KEYS.includes(m as string));
   if (badMenu.length) throw new Error(`Ukendt menupunkt: ${badMenu.join(", ")}`);
   if (hidden.length === MENU_KEYS.length) throw new Error("Mindst ét menupunkt skal være synligt");
-  return { name, description: String(b.description || "").trim().slice(0, 300) || null, permissions, hidden };
+  // Tilladte statusser og køer (tom = alle). Gælder ikke administratorer.
+  const clean = (v: any) => [...new Set((Array.isArray(v) ? v : []).map((x: any) => String(x).trim()).filter(Boolean))].slice(0, 100) as string[];
+  return { name, description: String(b.description || "").trim().slice(0, 300) || null, permissions, hidden, statuses: clean(b.allowed_statuses), queues: clean(b.allowed_queues) };
 }
 
 export function registerProfileRoutes(app: Express) {
@@ -109,7 +111,7 @@ export function registerProfileRoutes(app: Express) {
   app.post("/api/permission-profiles", requireAuth, requirePermission("users.manage"), async (req, res) => {
     try {
       const p = cleanProfile(req.body);
-      const r = await query("INSERT INTO permission_profiles(name,description,permissions,hidden_menus) VALUES($1,$2,$3,$4) RETURNING *", [p.name, p.description, p.permissions, p.hidden]);
+      const r = await query("INSERT INTO permission_profiles(name,description,permissions,hidden_menus,allowed_statuses,allowed_queues) VALUES($1,$2,$3,$4,$5,$6) RETURNING *", [p.name, p.description, p.permissions, p.hidden, p.statuses, p.queues]);
       res.status(201).json(r.rows[0]);
     } catch (e: any) {
       res.status(400).json({ error: e.code === "23505" ? "Der findes allerede en profil med det navn" : e.message });
@@ -119,8 +121,8 @@ export function registerProfileRoutes(app: Express) {
     try {
       const p = cleanProfile(req.body);
       const r = await query(
-        "UPDATE permission_profiles SET name=$1,description=$2,permissions=$3,hidden_menus=$4,updated_at=now() WHERE id=$5 RETURNING *",
-        [p.name, p.description, p.permissions, p.hidden, Number(req.params.id)],
+        "UPDATE permission_profiles SET name=$1,description=$2,permissions=$3,hidden_menus=$4,allowed_statuses=$5,allowed_queues=$6,updated_at=now() WHERE id=$7 RETURNING *",
+        [p.name, p.description, p.permissions, p.hidden, p.statuses, p.queues, Number(req.params.id)],
       );
       if (!r.rowCount) return res.status(404).json({ error: "Profilen findes ikke" });
       res.json(r.rows[0]);

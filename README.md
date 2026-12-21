@@ -94,6 +94,13 @@ Produktionsbuild kontrolleres med:
 npm run build
 ```
 
+## Prisaftaler, rettigheder og sprog
+
+- **Prisaftaler** (Indstillinger › Prisaftaler, kræver økonomiindstillinger for at rette): én aftale pr. partner med timepris, rabat på reservedele og ydelser, faste priser på enkelte varer og gyldighedsperiode. Nye partnersager får den aftalte timepris, og vare-/ydelsesvalg på sagen viser aftaleprisen. Eksisterende sager og fakturaer ændres ikke.
+- **Rettigheder pr. status og kø**: på hver rettighedsprofil vælges, hvilke statusser medarbejderen må sætte og hvilke køer sager må lægges i (alle markeret = ingen begrænsning). Håndhæves på serveren; administratorer er aldrig begrænset.
+- **Dele hos teknikere**: Overblik viser dele, der er udleveret til teknikeren for mere end X dage siden uden at være monteret, og defekte DOA/WPIB-dele, der ikke er sendt retur. Daglig rykkermail til teknikeren slås til under Indstillinger › Drift.
+- **Engelske kundemails**: flueben under Indstillinger › Drift. Derefter kan sager og kunder sættes til Engelsk, og beskedskabeloner får en engelsk tekst. Uden engelsk tekst sendes den danske.
+
 ## Backup
 
 Docker Compose har en `backup`-tjeneste, der hver nat kl. 02:30 laver en backup af databasen og alle dokumenter/billeder i mappen `backups` ved siden af `docker-compose.yml` (fx `G:\OriginalCSM\CSM2026\backups`). Hver backup er en mappe med `database.dump`, `uploads.tar.gz` og `SHA256SUMS`. Backups ældre end 14 dage slettes, men de 3 nyeste beholdes altid. Status vises under Indstillinger › Drift (rød, hvis seneste backup er over 30 timer gammel eller fejlede).

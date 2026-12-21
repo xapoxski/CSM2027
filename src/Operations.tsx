@@ -294,6 +294,19 @@ export function OperationsSettingsCard() {
           <XField label="Daglig advarselsmail til" wide>
             <input value={f.alert_emails} onChange={(e) => set("alert_emails", e.target.value)} placeholder="fx drift@fixphone.dk – tom = ingen mail" />
           </XField>
+          <XField label="Rykker for dele hos teknikere">
+            <select value={f.parts_reminder_enabled ? "1" : "0"} onChange={(e) => set("parts_reminder_enabled", e.target.value === "1")}>
+              <option value="0">Ingen automatisk rykker</option>
+              <option value="1">Daglig mail til teknikeren</option>
+            </select>
+          </XField>
+          <XField label="Rykker efter (dage)">
+            <input type="number" min={1} max={90} value={f.parts_reminder_days} onChange={(e) => set("parts_reminder_days", e.target.value)} />
+          </XField>
+          <label className="check-line field wide">
+            <input type="checkbox" checked={!!f.english_mails_enabled} onChange={(e) => set("english_mails_enabled", e.target.checked)} />
+            Kundemails på engelsk, når kunden ikke taler dansk (vælges pr. kunde/sag; skabelonerne skal have en engelsk tekst)
+          </label>
           <XField label="Sendes kl.">
             <select value={f.alert_hour} onChange={(e) => set("alert_hour", Number(e.target.value))}>
               {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{String(h).padStart(2, "0")}:00</option>)}
