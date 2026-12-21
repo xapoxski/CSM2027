@@ -113,6 +113,7 @@ export function ActivityPrintMenu({ id, canFinance }: { id: number; canFinance: 
     ["Kunderapport / kvittering", "Indlevering: produkt, skader, tilbehør og opgave", `/api/activities/${id}/report.pdf?type=customer`],
     ["Følgeseddel", "Til pakken ved forsendelse", `/api/activities/${id}/report.pdf?type=delivery`],
     ["Label", "Sagslabel til labelprinteren", `/api/activities/${id}/label.print`],
+    ["Tilbehørslabels", "Én label pr. stykke medfølgende tilbehør", `/api/activities/${id}/accessory-labels.print`],
   ];
   return (
     <div className="print-menu" ref={ref}>

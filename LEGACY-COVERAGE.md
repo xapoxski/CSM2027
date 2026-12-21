@@ -11,6 +11,7 @@
 > | `Logistics/Packages/PackagesOfTheDay*.aspx`, `FindPackage.aspx` | **Indført** som Logistik › Dagens forsendelser (pr. butik/dato/retning + PDF-afhentningskvittering med underskriftsfelt) og Find pakkeseddel. |
 > | Rapporter og udskrifter (21.12.2026) | Alle syv rapporter under Rapporter laver rigtige PDF'er for den valgte periode (aktivitetsliste, serienummerhistorik, reservedelshistorik, bekræftelsesrapport, faktureringsgrundlag, returdele uden kreditnota, flow og kapacitet). Sagens udskriftsmenu giver servicerapport med/uden priser, kunderapport/kvittering, følgeseddel og label. Udskriv kø giver arbejdslisten som PDF. |
 | Prisoverslag-PDF (21.12.2026) | Designet PDF med kunde/produkt, "Ved accept"- og "Ved afvisning"-sektioner, moms og svarstatus (accepteret/afvist med dato og begrundelse). Hentes internt fra Tilbud-fanen, af partneren i partnerportalen og af kunden fra svarlinket. Kladder vises aldrig udadtil. |
+| Tilbehørslabels og mail (21.12.2026) | Udskriv › Tilbehørslabels laver én label pr. stykke medfølgende tilbehør med sagsnr. og stregkode. Mails fra sagen kan have Cc/Bcc og kan sendes igen (vedhæftninger dannes på ny); fejl fra mailserveren vises på mailen. |
 | e-conomic (21.12.2026) | Gennemgået mod apis.e-conomic.com og REST-skemaerne. Bogføring/afsendelse findes kun i REST-API'et, som vi bruger. Rettet: `sendBy` for EAN skal være "EAN", feltlængder, dansk fakturadato, 429/nedetid giver genforsøg, totalkontrol mod e-conomics moms. Nyt: kreditnotaer overføres og bogføres i e-conomic (negativt antal), når den oprindelige faktura er bogført dér. Testet mod en lokal e-conomic-attrap (`scripts/acceptance/economic.sh`). |
 | E-mail med vedhæftninger (21.12.2026) | Fra sagens Beskeder-fane kan der vedhæftes sagsdokumenter, servicerapport (med/uden priser), kunderapport, følgeseddel, prisoverslag og fakturerede fakturaer som PDF (højst 10 stk./15 MB). Prisoverslag sendes nu altid med PDF vedhæftet. Prisoverslag, fakturaer og priser kræver økonomiadgang. Vedhæftningernes navne gemmes i mailhistorikken. |
 | Overførsler mellem butikker | Lageranmodninger afsendes nu som **undervejs** og kvitteres af modtagerbutikken (difference noteres); afsender kan annullere; "Send varer" direkte fra eget lager. |
@@ -96,7 +97,7 @@ Auditsporet registrerer nu oprettelse, redigering, statusskift/lukning, reserved
 
 **Indført:** multifil-upload, download, filnavn/størrelse/dato, sletning og lagring på Docker-volume med PostgreSQL-metadata.
 
-**Mangler:** omdøbning; valg af bilag til tilbud/e-mail; historiske dokumentstier; objektrettigheder; antivirus-/filtypekontrol ud over størrelsesgrænse.
+**Mangler:** historiske dokumentstier; objektrettigheder; antivirus-/filtypekontrol ud over størrelsesgrænse. (Omdøbning og valg af bilag til e-mail er indført dec. 2026.)
 
 ## Reservedele og lager
 
@@ -119,7 +120,7 @@ Auditsporet registrerer nu oprettelse, redigering, statusskift/lukning, reserved
 
 **Indført:** kundemail med modtager, emne, tekst, historik og SMTP-afsendelse. SMTP-vært, port, kryptering, login, krypteret adgangskode, afsender og svaradresse konfigureres af administrator og kan forbindelsestestes.
 
-**Mangler:** fra-adresse pr. partner; flere modtagere; vedhæftninger/tilbud; gensendelse; skabeloner og sprogvalg. Hvis SMTP ikke er aktiv eller midlertidigt fejler, gemmes mailen som “Klar til afsendelse”. SMS er bevidst ikke en aktiv kundekanal, men UI og arkitektur har plads til en fremtidig gateway.
+**Indført (dec. 2026):** flere modtagere, Cc/Bcc, vedhæftninger (dokumenter, rapporter, prisoverslag, fakturaer) og gensendelse med fejlbesked, hvis mailserveren fejler. **Mangler:** fra-adresse pr. partner; skabeloner og sprogvalg ved manuelle mails. SMS er bevidst ikke en aktiv kundekanal.
 
 ## Fakturering
 
@@ -131,7 +132,7 @@ Auditsporet registrerer nu oprettelse, redigering, statusskift/lukning, reserved
 
 **Indført (dec. 2026):** alle rapporter under Rapporter er rigtige PDF'er for den valgte periode; servicerapport, kunderapport med/uden pris, bekræftelsesrapport, følgeseddel, label, arbejdsliste, prisoverslag-PDF og faktura-/kreditnota-PDF.
 
-Der mangler: tilbehørslabels.
+Tilbehørslabels er indført (én label pr. stykke tilbehør, dec. 2026).
 
 ## Kunder og brugere – indført/forbedret
 
@@ -186,7 +187,7 @@ FSC, Adler, Blueline/Fujitsu-regler, ScalePoint-statusintegration og automatisk 
 | 3 | `Activity/Customer.aspx` | **Delvist** | Navision-debitor, opret/vælg/fjern og faktureringskunde på sag. |
 | 4 | `Activity/CustomerSearch.aspx` | **Delvist** | Navision-søgning på kundenr./navn og valg til aktivitet; ny løsning søger kun lokale kunder. |
 | 5 | `Activity/Documents.aspx` | **Delvist** | Liste, hent, slet og omdøb fra aktive/gamle scanningsmapper. |
-| 6 | `Activity/Email.aspx` | **Delvist** | Rigtig afsendelse, To/From/Bcc, validering og tilbudsbilag. |
+| 6 | `Activity/Email.aspx` | **Indført** | Rigtig afsendelse, Til/Cc/Bcc med validering, vedhæftninger inkl. tilbud og gensendelse. Fra-adresse pr. partner mangler. |
 | 7 | `Activity/FscWcmParts.aspx` | **Udfaset/erstattet** | Eksternt FSC-katalog udfaset; lokale katalogordrer, DOA/WPIB og erstatningsbestilling er indført. |
 | 8 | `Activity/Links.aspx` | **Indført (kerne)** | Pakkesporing og “Kopiér sag”. |
 | 9 | `Activity/PartOrder.aspx` | **Indført (kerne)** | Ordrenummer, reference, bestilling, annullering, genbestilling og statusspor. |

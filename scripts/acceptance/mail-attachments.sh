@@ -38,6 +38,24 @@ if [ -n "$CSM_SMTP_SINK_DIR" ]; then
   sleep 1; M=$(ls -t "$CSM_SMTP_SINK_DIR"/*.eml 2>/dev/null | head -1)
   ok "prisoverslagsmail har PDF vedhæftet" '[ -n "$M" ] && grep -q "prisoverslag-$QID.pdf" "$M" && grep -q "application/pdf" "$M"' "$M"
 fi
+# Cc/Bcc og gensendelse
+r=$(code -b $S -X POST $B/api/activities/$AID/messages -d '{"channel":"E-mail","recipient":"kunde@test.dk","cc":"ikke-en-mail","body":"x","send":true}'); ok "ugyldig Cc afvises" '[ "$r" = 400 ]' "$r $(cat /tmp/body)"
+[ -n "$CSM_SMTP_SINK_DIR" ] && rm -f "$CSM_SMTP_SINK_DIR"/*.eml
+r=$(code -b $S -X POST $B/api/activities/$AID/messages -d "{\"channel\":\"E-mail\",\"recipient\":\"kunde@test.dk\",\"cc\":\"chef@test.dk\",\"bcc\":\"arkiv@test.dk\",\"subject\":\"Kopi\",\"body\":\"Med kopi\",\"send\":true,\"attachments\":[{\"kind\":\"report\",\"id\":\"customer\"}]}")
+ok "mail med Cc/Bcc gemt" '[ "$r" = 201 ] && [ "$(jq -r .cc /tmp/body)" = chef@test.dk ] && [ "$(jq -r .bcc /tmp/body)" = arkiv@test.dk ]' "$r $(cat /tmp/body)"; MID=$(jq .id /tmp/body)
+if [ -n "$CSM_SMTP_SINK_DIR" ]; then
+  sleep 1; E=$(ls -t "$CSM_SMTP_SINK_DIR"/*.eml 2>/dev/null | head -1)
+  ok "Cc står i mailen" '[ -n "$E" ] && grep -qi "^Cc: chef@test.dk" "$E"' "$E"
+  rm -f "$CSM_SMTP_SINK_DIR"/*.eml
+  r=$(code -b $S -X POST $B/api/activities/$AID/messages/$MID/resend); ok "gensend lykkes" '[ "$r" = 200 ] && [ "$(jq -r .status /tmp/body)" = Afsendt ]' "$r $(cat /tmp/body)"
+  sleep 1; E=$(ls -t "$CSM_SMTP_SINK_DIR"/*.eml 2>/dev/null | head -1)
+  ok "gensendt mail har vedhæftningen igen" '[ -n "$E" ] && grep -q "kunderapport-$AID.pdf" "$E"' "$E"
+  $PSQL "UPDATE email_settings SET enabled=false WHERE id=1" >/dev/null
+  r=$(code -b $S -X POST $B/api/activities/$AID/messages/$MID/resend); ok "gensend uden mailserver: fejl med forklaring" '[ "$r" = 400 ] && [ "$($PSQL "select status from messages where id=$MID")" = "Klar til afsendelse" ] && [ -n "$($PSQL "select error_message from messages where id=$MID")" ]' "$r $(cat /tmp/body)"
+  $PSQL "UPDATE email_settings SET enabled=true WHERE id=1" >/dev/null
+fi
+OTHERM=$(j -b $S -X POST $B/api/activities -d '{"intake_source":"Walk-in","task":"Tredje sag"}' | jq .id)
+r=$(code -b $S -X POST $B/api/activities/$OTHERM/messages/$MID/resend); ok "mail kan ikke gensendes via en anden sag" '[ "$r" = 404 ]' "$r"
 # afvisninger
 r=$(code -b $S -X POST $B/api/activities/$AID/messages -d '{"channel":"E-mail","recipient":"kunde@test.dk","body":"x","send":true,"attachments":[{"kind":"document","id":999999999}]}'); ok "ukendt dokument afvises" '[ "$r" = 400 ]' "$r"
 OTHER=$(j -b $S -X POST $B/api/activities -d '{"intake_source":"Walk-in","task":"Anden sag"}' | jq .id)

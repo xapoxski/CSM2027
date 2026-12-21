@@ -4363,7 +4363,25 @@ function MessagesEmail({ a, reload }: { a: Activity; reload: () => void }) {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
     [options, setOptions] = useState<any>(),
-    [chosen, setChosen] = useState<string[]>([]);
+    [chosen, setChosen] = useState<string[]>([]),
+    [showCopies, setShowCopies] = useState(false),
+    [resending, setResending] = useState<number>(),
+    [notice, setNotice] = useState("");
+  async function resend(m: any) {
+    setError("");
+    setNotice("");
+    setResending(m.id);
+    try {
+      await api(`/activities/${a.id}/messages/${m.id}/resend`, { method: "POST" });
+      setNotice(`Mailen er sendt igen til ${m.recipient}.`);
+      reload();
+    } catch (e: any) {
+      setError(e.message);
+      reload();
+    } finally {
+      setResending(undefined);
+    }
+  }
   useEffect(() => {
     api<any>(`/activities/${a.id}/mail-attachments`)
       .then(setOptions)
@@ -4420,12 +4438,34 @@ function MessagesEmail({ a, reload }: { a: Activity; reload: () => void }) {
           </Field>
           <Field label="Modtager">
             <input
-              type="email"
               required
               value={f.recipient}
               onChange={(e) => setF({ ...f, recipient: e.target.value })}
+              placeholder="navn@firma.dk – flere adskilles med komma"
             />
           </Field>
+          {showCopies ? (
+            <>
+              <Field label="Cc">
+                <input
+                  value={f.cc || ""}
+                  onChange={(e) => setF({ ...f, cc: e.target.value })}
+                  placeholder="Kopi til – adskil med komma"
+                />
+              </Field>
+              <Field label="Bcc">
+                <input
+                  value={f.bcc || ""}
+                  onChange={(e) => setF({ ...f, bcc: e.target.value })}
+                  placeholder="Skjult kopi – fx egen postkasse"
+                />
+              </Field>
+            </>
+          ) : (
+            <button type="button" className="link-button" onClick={() => setShowCopies(true)}>
+              + Tilføj Cc/Bcc
+            </button>
+          )}
           <Field label="Emne">
             <input
               value={f.subject}
@@ -4476,6 +4516,7 @@ function MessagesEmail({ a, reload }: { a: Activity; reload: () => void }) {
             {error}
           </div>
         )}
+        {notice && <div className="success-text">{notice}</div>}
         <Button disabled={busy}>
           <Mail />
           {chosen.length
@@ -4502,8 +4543,22 @@ function MessagesEmail({ a, reload }: { a: Activity; reload: () => void }) {
                     </p>
                   )}
                   <small>
-                    {m.recipient} · {m.status} · {date(m.created_at)}
+                    {m.recipient}
+                    {m.cc ? ` · cc ${m.cc}` : ""} · {m.status} · {date(m.sent_at || m.created_at)}
                   </small>
+                  {m.error_message && m.status !== "Afsendt" && (
+                    <small className="error-text">{m.error_message}</small>
+                  )}
+                  {m.channel === "E-mail" && m.status !== "Kladde" && (
+                    <button
+                      type="button"
+                      className="link-button"
+                      disabled={resending === m.id}
+                      onClick={() => resend(m)}
+                    >
+                      {resending === m.id ? "Sender…" : m.status === "Afsendt" ? "Send igen" : "Prøv at sende igen"}
+                    </button>
+                  )}
                 </div>
               </article>
             ))}

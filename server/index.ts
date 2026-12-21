@@ -479,7 +479,7 @@ async function configuredMailTransport() {
   };
 }
 type MailAttachment = { filename: string; content: Buffer; contentType?: string };
-async function sendConfiguredMail(to: string, subject: string, body: string, attachments: MailAttachment[] = []) {
+async function sendConfiguredMail(to: string, subject: string, body: string, attachments: MailAttachment[] = [], copies: { cc?: string | null; bcc?: string | null } = {}) {
   const { settings, transport } = await configuredMailTransport();
   await transport.sendMail({
     from: {
@@ -488,6 +488,8 @@ async function sendConfiguredMail(to: string, subject: string, body: string, att
     },
     replyTo: settings.reply_to || undefined,
     to,
+    cc: copies.cc || undefined,
+    bcc: copies.bcc || undefined,
     subject,
     text: body,
     attachments: attachments.length ? attachments : undefined,
@@ -3185,8 +3187,8 @@ app.post(
       );
       if (q.revision_mode === "Erstatter" && q.parent_quote_id) await query("UPDATE quotes SET active_for_billing=false,updated_at=now() WHERE id=$1", [q.parent_quote_id]);
       await query(
-        "INSERT INTO messages(activity_id,channel,recipient,subject,body,status,created_by,attachments) VALUES($1,'E-mail',$2,$3,$4,'Afsendt',$5,$6)",
-        [q.activity_id, recipient, q.title, body, req.user!.id, JSON.stringify([`prisoverslag-${q.id}.pdf`])],
+        "INSERT INTO messages(activity_id,channel,recipient,subject,body,status,created_by,attachments,attachment_specs,sent_at) VALUES($1,'E-mail',$2,$3,$4,'Afsendt',$5,$6,$7,now())",
+        [q.activity_id, recipient, q.title, body, req.user!.id, JSON.stringify([`prisoverslag-${q.id}.pdf`]), JSON.stringify([{ kind: "quote", id: String(q.id) }])],
       );
     } else if (action === "accept") {
       if (!["Kladde", "Sendt"].includes(q.status))
@@ -3402,43 +3404,90 @@ app.get("/api/activities/:id/mail-attachments", requireAuth, async (req, res) =>
   if (!id || !(await query("SELECT 1 FROM activities WHERE id=$1", [id])).rowCount) return res.status(404).json({ error: "Sagen findes ikke" });
   res.json(await mailAttachmentOptions(id, req.user));
 });
+// Modtagerlister: kommaseparerede e-mailadresser (højst 10). Tom → null.
+function emailList(value: any, label: string) {
+  const list = String(value || "").split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean);
+  if (list.length > 10) throw new Error(`Højst 10 adresser i ${label}`);
+  for (const x of list) if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x)) throw new Error(`Ugyldig e-mailadresse i ${label}: ${x}`);
+  return list.length ? list.join(", ") : null;
+}
+async function deliverActivityMail(m: any, user: Express.Request["user"]) {
+  let status = "Klar til afsendelse", error: string | null = null;
+  try {
+    const attachments = await buildMailAttachments(Number(m.activity_id), m.attachment_specs || [], user);
+    await sendConfiguredMail(m.recipient, m.subject || `Vedrørende aktivitet ${m.activity_id}`, m.body, attachments, { cc: m.cc, bcc: m.bcc });
+    status = "Afsendt";
+  } catch (e: any) {
+    error = String(e.message || e).slice(0, 500);
+  }
+  return { status, error };
+}
 app.post("/api/activities/:id/messages", requireAuth, async (req, res) => {
   const b = req.body, activityId = validId(req.params.id);
   if (!activityId || !(await query("SELECT 1 FROM activities WHERE id=$1", [activityId])).rowCount)
     return res.status(404).json({ error: "Sagen findes ikke" });
   if (b.channel !== "E-mail")
     return res.status(400).json({ error: "Kun e-mail er en aktiv kundekanal" });
-  if (!String(b.recipient || "").trim() || !String(b.body || "").trim())
+  let recipient: string | null, cc: string | null, bcc: string | null;
+  try {
+    recipient = emailList(b.recipient, "Til");
+    cc = emailList(b.cc, "Cc");
+    bcc = emailList(b.bcc, "Bcc");
+  } catch (e: any) {
+    return res.status(400).json({ error: e.message });
+  }
+  if (!recipient || !String(b.body || "").trim())
     return res.status(400).json({ error: "Modtager og besked skal udfyldes" });
   let attachments: MailAttachment[] = [];
+  const specs = Array.isArray(b.attachments) ? b.attachments.map((x: any) => ({ kind: String(x?.kind || ""), id: String(x?.id ?? "") })) : [];
   try {
-    attachments = await buildMailAttachments(activityId, b.attachments, req.user);
+    attachments = await buildMailAttachments(activityId, specs, req.user);
   } catch (e: any) {
     return res.status(400).json({ error: e.message });
   }
   const subject = b.subject || `Vedrørende aktivitet ${activityId}`;
-  let mailStatus = b.send ? "Klar til afsendelse" : "Kladde";
+  let mailStatus = b.send ? "Klar til afsendelse" : "Kladde", mailError: string | null = null;
   if (b.send) {
     try {
-      await sendConfiguredMail(b.recipient, subject, b.body, attachments);
+      await sendConfiguredMail(recipient, subject, b.body, attachments, { cc, bcc });
       mailStatus = "Afsendt";
-    } catch {}
+    } catch (e: any) {
+      mailError = String(e.message || e).slice(0, 500);
+    }
   }
   const names = attachments.map((x) => x.filename);
   const result = await query(
-    "INSERT INTO messages(activity_id,channel,recipient,subject,body,status,created_by,attachments) VALUES($1,'E-mail',$2,$3,$4,$5,$6,$7) RETURNING *",
-    [activityId, b.recipient, b.subject || null, b.body, mailStatus, req.user!.id, JSON.stringify(names)],
+    "INSERT INTO messages(activity_id,channel,recipient,subject,body,status,created_by,attachments,attachment_specs,cc,bcc,sent_at,error_message) VALUES($1,'E-mail',$2,$3,$4,$5,$6,$7,$8,$9,$10,CASE WHEN $5='Afsendt' THEN now() END,$11) RETURNING *",
+    [activityId, recipient, b.subject || null, b.body, mailStatus, req.user!.id, JSON.stringify(names), JSON.stringify(specs), cc, bcc, mailError],
   );
   await query(
     "INSERT INTO activity_events(activity_id,type,title,body,created_by) VALUES($1,'message',$2,$3,$4)",
     [
       activityId,
-      `E-mail til ${b.recipient}${names.length ? ` · ${names.length} vedhæftning${names.length > 1 ? "er" : ""}` : ""}`,
+      `E-mail til ${recipient}${names.length ? ` · ${names.length} vedhæftning${names.length > 1 ? "er" : ""}` : ""}`,
       (b.subject || b.body) + (names.length ? `\nVedhæftet: ${names.join(", ")}` : ""),
       req.user!.id,
     ],
   );
   res.status(201).json(result.rows[0]);
+});
+// Gensend en mail fra sagen (fx når mailserveren var nede, eller kunden ikke har modtaget den). Vedhæftninger dannes på ny.
+app.post("/api/activities/:id/messages/:messageId/resend", requireAuth, async (req, res) => {
+  const activityId = validId(req.params.id), messageId = validId(req.params.messageId);
+  const m = activityId && messageId ? (await query("SELECT * FROM messages WHERE id=$1 AND activity_id=$2 AND channel='E-mail'", [messageId, activityId])).rows[0] : null;
+  if (!m) return res.status(404).json({ error: "Mailen findes ikke" });
+  if (!m.recipient || !String(m.body || "").trim()) return res.status(400).json({ error: "Mailen mangler modtager eller tekst" });
+  const { status, error } = await deliverActivityMail(m, req.user);
+  const updated = await query(
+    "UPDATE messages SET status=$1,error_message=$2,sent_at=CASE WHEN $1='Afsendt' THEN now() ELSE sent_at END WHERE id=$3 RETURNING *",
+    [status, error, m.id],
+  );
+  await query(
+    "INSERT INTO activity_events(activity_id,type,title,body,created_by) VALUES($1,'message',$2,$3,$4)",
+    [activityId, `E-mail ${status === "Afsendt" ? "gensendt" : "kunne ikke gensendes"} til ${m.recipient}`, error || m.subject || "", req.user!.id],
+  );
+  if (status !== "Afsendt") return res.status(400).json({ error: `Mailen kunne ikke sendes: ${error}`, message: updated.rows[0] });
+  res.json(updated.rows[0]);
 });
 app.post("/api/activities/:id/photo-upload-link", requireAuth, async (req, res) => {
   const activityId = Number(req.params.id),
@@ -6905,6 +6954,38 @@ app.get("/api/activities/:id/label.png", requireAuth, async (req, res) => {
     `inline; filename=label-aktivitet-${a.id}.png`,
   );
   res.end(png);
+});
+// Tilbehørslabels (gammelt CSM: tilbehørslabel): én label pr. stykke tilbehør, så opladere, covers m.m. kan mærkes med sagsnummeret.
+function splitAccessories(text: any) {
+  return String(text || "")
+    .split(/\r?\n|[,;]/)
+    .map((x) => x.replace(/^[-•*\s]+/, "").trim())
+    .filter((x) => x && !/^(intet|ingen|nej|-)$/i.test(x))
+    .slice(0, 30);
+}
+app.get("/api/activities/:id/accessory-labels.print", requireAuth, async (req, res) => {
+  const a = (
+    await query(
+      "SELECT a.id,a.accessories,a.vendor,a.product,COALESCE(NULLIF(a.customer_name_snapshot,''),NULLIF(c.name,''),'Ukendt kunde') customer_name FROM activities a LEFT JOIN customers c ON c.id=a.customer_id WHERE a.id=$1",
+      [validId(req.params.id)],
+    )
+  ).rows[0];
+  if (!a) return res.status(404).send("Aktiviteten findes ikke");
+  const items = splitAccessories(a.accessories);
+  if (!items.length)
+    return res.type("html").send(`<!doctype html><meta charset="utf-8"><title>Tilbehørslabels</title><body style="font-family:system-ui;padding:40px;color:#26384d"><h2>Intet tilbehør registreret</h2><p>Skriv tilbehøret i feltet "Medfølgende tilbehør" på sagens Produkt-fane – én ting pr. linje eller adskilt med komma.</p></body>`);
+  const settings = await printerSettings(req.user!.id),
+    width = Number(settings.label_width_mm),
+    height = Number(settings.label_height_mm),
+    png = await bwipjs.toBuffer({ bcid: "code128", text: String(a.id), scale: 3, height: 9, includetext: false, padding: 0 }),
+    image = `data:image/png;base64,${png.toString("base64")}`,
+    sheets = items
+      .map(
+        (item, index) =>
+          `<section class="sheet" style="width:${width}mm;height:${height}mm;padding:2mm;display:grid;grid-template-rows:auto 1fr auto auto;gap:1mm"><header style="display:flex;align-items:baseline;justify-content:space-between;gap:2mm"><span style="font-size:2.4mm;letter-spacing:.2mm;text-transform:uppercase">Tilbehør ${index + 1}/${items.length}</span><strong style="font-size:4.5mm;white-space:nowrap">#${a.id}</strong></header><b style="font-size:3.9mm;line-height:1.15;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical">${escapeHtml(item)}</b><img src="${image}" style="width:100%;height:7mm;object-fit:contain"><footer style="font-size:2.3mm;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(a.customer_name)}</footer></section>`,
+      )
+      .join("");
+  res.type("html").send(printableHtml(`Tilbehørslabels aktivitet ${a.id}`, `${width}mm ${height}mm`, sheets, settings.label_printer_name));
 });
 app.get("/api/activities/:id/label.print", requireAuth, async (req, res) => {
   const a = (
