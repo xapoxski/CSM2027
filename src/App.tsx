@@ -1565,301 +1565,6 @@ function Activities({
   );
 }
 
-function NewActivity({
-  onCreated,
-  onCancel,
-}: {
-  onCreated: (id: number) => void;
-  onCancel: () => void;
-}) {
-  const [lookups, setLookups] = useState<Lookups>(),
-    [step, setStep] = useState(1),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState(""),
-    [form, setForm] = useState<any>({
-      intake_source: "Andet",
-      payment_type: "Garanti",
-      queue: "Indskrivning",
-      status: "Ny",
-      priority: "Normal",
-    });
-  useEffect(() => {
-    api("/lookups").then(setLookups);
-  }, []);
-  const set = (k: string, v: any) => setForm((f: any) => ({ ...f, [k]: v }));
-  async function submit() {
-    setBusy(true);
-    setError("");
-    try {
-      const a = await api<Activity>("/activities", {
-        method: "POST",
-        body: JSON.stringify(form),
-      });
-      onCreated(a.id);
-    } catch (e: any) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <>
-      <div className="page-head">
-        <div>
-          <span className="kicker">NY SAG</span>
-          <h1>Opret aktivitet</h1>
-          <p>Registrér kunde, produkt og opgave i tre enkle trin.</p>
-        </div>
-        <Button kind="ghost" onClick={onCancel}>
-          <X />
-          Annuller
-        </Button>
-      </div>
-      <div className="wizard-layout">
-        <aside className="steps">
-          {[
-            [1, "Kunde & kilde", "Hvem kommer sagen fra?"],
-            [2, "Produkt & fejl", "Hvad skal serviceres?"],
-            [3, "Workflow", "Hvor skal sagen hen?"],
-          ].map(([n, t, s]: any) => (
-            <button
-              className={step === n ? "active" : step > n ? "done" : ""}
-              onClick={() => Number(n) < step && setStep(n)}
-              key={n}
-            >
-              <span>{step > n ? <Check /> : n}</span>
-              <div>
-                <b>{t}</b>
-                <small>{s}</small>
-              </div>
-            </button>
-          ))}
-        </aside>
-        <section className="card wizard">
-          <div className="wizard-head">
-            <span>TRIN {step} AF 3</span>
-            <h2>
-              {step === 1
-                ? "Kunde og indgang"
-                : step === 2
-                  ? "Produkt og opgave"
-                  : "Fordeling og prioritet"}
-            </h2>
-          </div>
-          {step === 1 && (
-            <div className="form-grid">
-              <Field label="Oprettet via">
-                <select
-                  value={form.intake_source}
-                  onChange={(e) => set("intake_source", e.target.value)}
-                >
-                  {["Andet", "Kunde", "Partner", "AON", "KF"].map((x) => (
-                    <option key={x}>{x}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Kunde">
-                <select
-                  value={form.customer_id || ""}
-                  onChange={(e) =>
-                    set("customer_id", Number(e.target.value) || null)
-                  }
-                >
-                  <option value="">Vælg kunde…</option>
-                  {lookups?.customers.map((c) => (
-                    <option value={c.id} key={c.id}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Kundens reference">
-                <input
-                  value={form.customer_reference || ""}
-                  onChange={(e) => set("customer_reference", e.target.value)}
-                  placeholder="Fx PO-10492"
-                />
-              </Field>
-              <Field label="Forsikrings-/policenr.">
-                <input
-                  value={form.policy_no || ""}
-                  onChange={(e) => set("policy_no", e.target.value)}
-                />
-              </Field>
-            </div>
-          )}
-          {step === 2 && (
-            <div className="form-grid">
-              <Field label="Leverandør">
-                <input
-                  value={form.vendor || ""}
-                  onChange={(e) => set("vendor", e.target.value)}
-                  placeholder="Fx Xerox, Apple eller HP"
-                />
-              </Field>
-              <Field label="Produkt">
-                <input
-                  value={form.product || ""}
-                  onChange={(e) => set("product", e.target.value)}
-                  placeholder="Model eller produktnavn"
-                />
-              </Field>
-              <Field label="Serienummer">
-                <input
-                  value={form.serial_number || ""}
-                  onChange={(e) => set("serial_number", e.target.value)}
-                  placeholder="Scan eller indtast"
-                />
-              </Field>
-              <Field label="Garantidato">
-                <input
-                  type="date"
-                  value={form.warranty_until || ""}
-                  onChange={(e) => set("warranty_until", e.target.value)}
-                />
-              </Field>
-              <Field label="Opgave / fejlbeskrivelse" wide>
-                <textarea
-                  rows={6}
-                  value={form.task || ""}
-                  onChange={(e) => set("task", e.target.value)}
-                  placeholder="Beskriv fejlen, symptomerne og kundens forventning…"
-                />
-              </Field>
-            </div>
-          )}
-          {step === 3 && (
-            <div className="form-grid">
-              <Field label="Kø">
-                <select
-                  value={form.queue}
-                  onChange={(e) => set("queue", e.target.value)}
-                >
-                  {lookups?.queues.map((x) => (
-                    <option key={x}>{x}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Ansvarlig">
-                <select
-                  value={form.assigned_to || ""}
-                  onChange={(e) =>
-                    set("assigned_to", Number(e.target.value) || null)
-                  }
-                >
-                  <option value="">Mig / automatisk</option>
-                  {lookups?.users.map((u) => (
-                    <option value={u.id} key={u.id}>
-                      {u.name}
-                    </option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Prioritet">
-                <select
-                  value={form.priority}
-                  onChange={(e) => set("priority", e.target.value)}
-                >
-                  {lookups?.priorities.map((x) => (
-                    <option key={x}>{x}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Afregning">
-                <select
-                  value={form.payment_type}
-                  onChange={(e) => set("payment_type", e.target.value)}
-                >
-                  {lookups?.paymentTypes.map((x) => (
-                    <option key={x}>{x}</option>
-                  ))}
-                </select>
-              </Field>
-              <Field label="Leveringskontakt">
-                <input
-                  value={form.delivery_contact || ""}
-                  onChange={(e) => set("delivery_contact", e.target.value)}
-                />
-              </Field>
-              <Field label="Leveringsadresse">
-                <input
-                  value={form.delivery_address || ""}
-                  onChange={(e) => set("delivery_address", e.target.value)}
-                />
-              </Field>
-            </div>
-          )}
-          {error && (
-            <div className="error">
-              <CircleAlert />
-              {error}
-            </div>
-          )}
-          <div className="wizard-actions">
-            {step > 1 ? (
-              <Button kind="secondary" onClick={() => setStep(step - 1)}>
-                Tilbage
-              </Button>
-            ) : (
-              <span />
-            )}
-            {step < 3 ? (
-              <Button
-                onClick={() => setStep(step + 1)}
-                disabled={step === 2 && !form.task?.trim()}
-              >
-                Fortsæt <span>→</span>
-              </Button>
-            ) : (
-              <Button onClick={submit} disabled={busy || !form.task?.trim()}>
-                {busy ? "Opretter…" : "Opret aktivitet"}
-              </Button>
-            )}
-          </div>
-        </section>
-        <aside className="summary-card">
-          <span className="kicker">FORHÅNDSVISNING</span>
-          <h3>{form.product || "Nyt produkt"}</h3>
-          <p>
-            {form.task || "Opgavebeskrivelsen vises her, når du udfylder den."}
-          </p>
-          <dl>
-            <div>
-              <dt>Kunde</dt>
-              <dd>
-                {lookups?.customers.find((c) => c.id === form.customer_id)
-                  ?.name || "Ikke valgt"}
-              </dd>
-            </div>
-            <div>
-              <dt>Serienr.</dt>
-              <dd>{form.serial_number || "—"}</dd>
-            </div>
-            <div>
-              <dt>Kø</dt>
-              <dd>{form.queue}</dd>
-            </div>
-            <div>
-              <dt>Prioritet</dt>
-              <dd>
-                <Badge
-                  tone={
-                    form.priority === "Høj" || form.priority === "Kritisk"
-                      ? "red"
-                      : "gray"
-                  }
-                >
-                  {form.priority}
-                </Badge>
-              </dd>
-            </div>
-          </dl>
-        </aside>
-      </div>
-    </>
-  );
-}
-
 function NewActivityModern({
   onCreated,
   onCancel,
@@ -2032,12 +1737,6 @@ function NewActivityModern({
                   onChange={(e) => set("customer_reference", e.target.value)}
                 />
               </Field>
-              <Field label="Police-/forsikringsnr.">
-                <input
-                  value={form.policy_no || ""}
-                  onChange={(e) => set("policy_no", e.target.value)}
-                />
-              </Field>
               <Field label="Kontaktperson">
                 <input
                   value={form.contact_name || ""}
@@ -2081,41 +1780,6 @@ function NewActivityModern({
                   onChange={(e) => set("city", e.target.value)}
                 />
               </Field>
-              {form.intake_source === "AON" && (
-                <>
-                  <Field label="Skadenummer">
-                    <input
-                      value={form.damage_number || ""}
-                      onChange={(e) => set("damage_number", e.target.value)}
-                    />
-                  </Field>
-                  <Field label="Skadebehandler">
-                    <input
-                      value={form.claim_handler_name || ""}
-                      onChange={(e) =>
-                        set("claim_handler_name", e.target.value)
-                      }
-                    />
-                  </Field>
-                  <Field label="Skadebehandler telefon">
-                    <input
-                      value={form.claim_handler_phone || ""}
-                      onChange={(e) =>
-                        set("claim_handler_phone", e.target.value)
-                      }
-                    />
-                  </Field>
-                  <Field label="Skadebehandler e-mail">
-                    <input
-                      type="email"
-                      value={form.claim_handler_email || ""}
-                      onChange={(e) =>
-                        set("claim_handler_email", e.target.value)
-                      }
-                    />
-                  </Field>
-                </>
-              )}
               {form.intake_source === "Partner" && (
                 <>
                   <Field label="Partner">
@@ -2165,7 +1829,6 @@ function NewActivityModern({
                       <option value="">Vælg…</option>
                       <option>Privatkunde</option>
                       <option>Erhvervskunde</option>
-                      <option>Forsikringssag</option>
                       <option>Reklamation</option>
                     </select>
                   </Field>
@@ -2664,6 +2327,8 @@ type ActivityField = {
     | "select";
   options?: string[];
   wide?: boolean;
+  /** Udfaset felt (forsikring): vises kun på gamle sager, hvor det har en værdi. */
+  legacyOnly?: boolean;
 };
 const activitySections: Record<
   string,
@@ -2679,7 +2344,7 @@ const activitySections: Record<
       { key: "customer_vat_number", label: "CVR-nr." },
       { key: "customer_ean_number", label: "EAN-nr. (offentlig fakturering)" },
       { key: "customer_reference", label: "Kundereference" },
-      { key: "policy_no", label: "Police-/forsikringsnr." },
+      { key: "policy_no", label: "Police-/forsikringsnr.", legacyOnly: true },
       { key: "contact_name", label: "Kontaktperson" },
       { key: "customer_phone", label: "Telefon" },
       { key: "customer_email", label: "E-mail" },
@@ -2770,10 +2435,10 @@ const activitySections: Record<
         label: "Modtaget hos partner",
         type: "date",
       },
-      { key: "damage_number", label: "Skadenummer" },
-      { key: "claim_handler_name", label: "Skadebehandler" },
-      { key: "claim_handler_phone", label: "Skadebehandler telefon" },
-      { key: "claim_handler_email", label: "Skadebehandler e-mail" },
+      { key: "damage_number", label: "Skadenummer", legacyOnly: true },
+      { key: "claim_handler_name", label: "Skadebehandler", legacyOnly: true },
+      { key: "claim_handler_phone", label: "Skadebehandler telefon", legacyOnly: true },
+      { key: "claim_handler_email", label: "Skadebehandler e-mail", legacyOnly: true },
       { key: "error_code", label: "Fejlkode" },
       { key: "service_type", label: "Servicetype" },
       {
@@ -2959,15 +2624,16 @@ function ActivityDetail({
     }
   }
   const section = activitySections[tab],
-    visibleSection =
-      section && !canFinance
-        ? {
-            ...section,
-            fields: section.fields.filter(
-              (f) => !financialActivityKeys.has(f.key),
-            ),
-          }
-        : section;
+    visibleSection = section
+      ? {
+          ...section,
+          fields: section.fields.filter(
+            (f) =>
+              (canFinance || !financialActivityKeys.has(f.key)) &&
+              (!f.legacyOnly || !!(a as any)?.[f.key]),
+          ),
+        }
+      : section;
   return (
     <div
       className="drawer-backdrop"

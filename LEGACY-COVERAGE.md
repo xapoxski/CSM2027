@@ -60,7 +60,7 @@ React-versionen har en moderne, sammenhængende kerne, men har endnu ikke 100 % 
 |---|---|---|
 | `NewActivity2.aspx` | **Indført (kerne)** | Firetrinsflow med kunde/kilde, produkt/opgave, reparation/workflow samt levering/faktura og alle nye domænefelter. |
 | `NewActivityOther.aspx` | **Indført (kerne)** | “Andet” har standardflow med komplette kunde-, produkt-, opgave-, reparations-, leverings- og fakturafelter. |
-| `NewActivityByAON2.aspx` | **Indført (kerne)** | AON har skadenr., police, skadebehandler og kontaktdata samt automatiske standarder for team, kø, status og afregning. Eksterne Adler/FSC-opslag er bevidst udfaset. |
+| `NewActivityByAON2.aspx` | **Udfaset** | AON som kilde (med fast kø, status og afregning) er fjernet 21.12.2026. Skadenr., police og skadebehandler vises kun på gamle sager, hvor de er udfyldt. |
 | `NewActivityByCustomer.aspx` | **Udfaset** | Forsikringsflow – bruges ikke længere (aftalt 21.12.2026). |
 | `NewActivityByKF.aspx` | **Udfaset** | Forsikringsflow – bruges ikke længere (aftalt 21.12.2026). |
 | `NewActivityByPartner.aspx` | **Indført (kerne)** | Partner, partnerreference, modtagelsesdato, kunde-/kontaktdata, fax og alternativ leveringsadresse samt partnerstandarder for team og kø. |
@@ -212,7 +212,7 @@ FSC, Adler, Blueline/Fujitsu-regler, ScalePoint-statusintegration og automatisk 
 | 31 | `History.aspx` | **Indført og udvidet** | Serienummerhistorik; ny løsning har også kunde/IMEI og antal besøg. |
 | 32 | `Invoice.aspx` | **Indført/anderledes** | Leverandørneutralt grundlag med Bill-to, linjer, kontrolflow, print og kreditnota; ekstern bogføring/PDF mangler. |
 | 33 | `NewActivity2.aspx` | **Delvist** | Standard/salg, historik/genåbning, skader, tilbehør og print. Blueline/Fujitsu og FSC er udfaset. |
-| 34 | `NewActivityByAON2.aspx` | **Indført (kerne)** | Fast AON-kø/status/afregning, skadenr. og skadebehandler. Automatisk forsikringsmail er udfaset. |
+| 34 | `NewActivityByAON2.aspx` | **Udfaset** | AON som kilde fjernet 21.12.2026; forsikringsfelter vises kun på gamle sager med værdi. |
 | 35 | `NewActivityByCustomer.aspx` | **Udfaset** | Forsikringsflow (aldersafskrivning, nypris, max-erstatning, Tryg 6000/5823) bruges ikke længere. |
 | 36 | `NewActivityByKF.aspx` | **Udfaset** | KF-forsikringsflow bruges ikke længere. |
 | 37 | `NewActivityByPartner.aspx` | **Delvist** | Partnerbruger/-adresse, leverandørprodukt, levering, afregning, mail og følgeseddel. |

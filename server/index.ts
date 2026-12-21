@@ -1666,8 +1666,6 @@ app.get("/api/lookups", requireAuth, async (_req, res) => {
     queues: values("queue", [
       "Indskrivning",
       "Reparation",
-      "AON",
-      "KF",
       "Partner",
     ]),
     technicianQueues: users.rows,
@@ -1693,9 +1691,8 @@ app.get("/api/lookups", requireAuth, async (_req, res) => {
     teams: [
       ...new Set([
         "Service",
-        "Forsikring",
         "Partner",
-        ...teams.rows.map((x) => x.value),
+        ...teams.rows.map((x) => x.value).filter((x: string) => x !== "Forsikring"),
       ]),
     ],
     serviceTypes: values("service_type", [

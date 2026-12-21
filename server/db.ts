@@ -212,7 +212,7 @@ export async function initializeDatabase() {
     const c2 = await query("INSERT INTO customers(name,contact_name,email,phone,street,postal_code,city) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id", ["Københavns Kommune","Line Sørensen","lis@kk.dk","33 66 33 66","Borups Allé 177","2400","København NV"]);
     const seeded = [
       [c1.rows[0].id,"SN-XRX-88421","PO-10492","Xerox","VersaLink C405","Papirstop i bakke 2 og striber på udskrift","Garanti","Teknik Øst","Afventer reservedel","Høj"],
-      [c2.rows[0].id,"APL-C02Z91","REQ-8821","Apple","MacBook Pro 14\"","Starter ikke efter væskeskade","Forsikring","Apple","Under diagnose","Normal"],
+      [c2.rows[0].id,"APL-C02Z91","REQ-8821","Apple","MacBook Pro 14\"","Starter ikke efter væskeskade","Service","Apple","Under diagnose","Normal"],
       [c1.rows[0].id,"HP-992810","PO-10388","HP","EliteBook 840","Batteriet aflader hurtigt","Time/faktura","Indskrivning","Ny","Normal"]
     ];
     for (const a of seeded) {
@@ -271,11 +271,13 @@ export async function initializeDatabase() {
     ('service_type','CUSTOMER','Kundebetalt',10,'{}'),('service_type','WARRANTY','Garanti/reklamation',20,'{}'),('service_type','GOODWILL','Kulance',30,'{}'),('service_type','INVOICE','Faktura',40,'{}'),
     ('error_code','NOPOWER','Ingen strøm',10,'{}'),('error_code','PHYSICAL','Fysisk skade',20,'{}'),('error_code','INTERMITTENT','Periodisk fejl',30,'{}'),
     ('carrier','GLS','GLS',10,'{}'),('carrier','POSTNORD','PostNord',20,'{}'),('carrier','DAO','DAO',30,'{}'),
-    ('queue','INTAKE','Indskrivning',10,'{}'),('queue','REPAIR','Reparation',20,'{}'),('queue','AON','AON',30,'{}'),('queue','KF','KF',40,'{}'),('queue','PARTNER','Partner',50,'{}'),
+    ('queue','INTAKE','Indskrivning',10,'{}'),('queue','REPAIR','Reparation',20,'{}'),('queue','PARTNER','Partner',50,'{}'),
     ('status','NEW','Ny',10,'{}'),('status','DIAGNOSIS','Under diagnose',20,'{}'),('status','WAIT_PART','Afventer reservedel',30,'{}'),('status','WAIT_CUSTOMER','Afventer kunde',40,'{}'),('status','WAIT_PAYMENT','Afventer betaling',50,'{}'),('status','READY','Klar til afhentning',60,'{}'),('status','CLOSED','Afsluttet',70,'{}'),
     ('payment_type','CUSTOMER','Kundebetalt',10,'{}'),('payment_type','WARRANTY','Garanti/Reklamation',20,'{}'),('payment_type','INVOICE','Faktura',30,'{}'),('payment_type','GOODWILL','Kulance',40,'{}')
     ON CONFLICT(category,code) DO UPDATE SET name=excluded.name,sort_order=excluded.sort_order`);
   await query("UPDATE activities SET queue='Reparation',updated_at=now() WHERE queue IN ('Teknik Øst','Teknik Vest','Apple')");
+  // Forsikring (AON/KF) er udfaset 21.12.2026: køerne kan ikke længere vælges. Gamle sager beholder deres oplysninger.
+  await query("UPDATE master_data SET active=false,updated_at=now() WHERE category='queue' AND code IN ('AON','KF') AND active");
   const adminPassword = process.env.ADMIN_PASSWORD || "change-me-before-first-login";
   await query(
     "INSERT INTO users(username,email,name,password_hash,role) VALUES($1,$2,$3,$4,'admin') ON CONFLICT (username) DO NOTHING",
