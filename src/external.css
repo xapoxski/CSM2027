@@ -28,3 +28,7 @@
 .partner-timeline small{color:#627d98;white-space:nowrap}
 .partner-loading{color:#627d98;font-size:13px}
 .partner-actions>button{border:0;border-radius:9px;background:#89cf10;color:#0c151d;padding:13px 20px;font-weight:800;cursor:pointer;display:inline-flex;gap:8px;align-items:center}
+.partner-quote-pdf{margin-top:10px}
+.quote-public-pdf{display:inline-flex;align-items:center;gap:8px;margin:4px 0 14px;padding:8px 14px;border:1px solid #cfdbe5;border-radius:10px;color:#07304f;font-weight:700;text-decoration:none;background:#fff}
+.quote-public-pdf svg{width:16px;height:16px}
+.quote-public-pdf:hover{border-color:#84cc16;background:#f6fbe9}

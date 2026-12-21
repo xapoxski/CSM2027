@@ -6534,18 +6534,16 @@ app.get("/api/activities/:id/report.pdf", requireAuth, async (req, res) => {
   );
   res.end(buffer);
 });
-app.get(
-  "/api/quotes/:id/pdf",
-  requireAuth,
-  requirePermission("finance.view"),
-  async (req, res) => {
+// Prisoverslag som PDF. Bruges internt, fra partnerportalen og fra kundens svarlink.
+// partnerAccountId / onlyShared begrænser til prisoverslag, der er sendt til kunden.
+async function quotePdf(quoteId: number, opts: { partnerAccountId?: number; onlyShared?: boolean } = {}) {
     const q = (
       await query(
-        "SELECT q.*,a.serial_number,a.product,a.customer_name_snapshot,a.company_name,c.name customer_name FROM quotes q JOIN activities a ON a.id=q.activity_id LEFT JOIN customers c ON c.id=a.customer_id WHERE q.id=$1",
-        [Number(req.params.id)],
+        "SELECT q.*,a.serial_number,a.product,a.customer_name_snapshot,a.company_name,c.name customer_name FROM quotes q JOIN activities a ON a.id=q.activity_id LEFT JOIN customers c ON c.id=a.customer_id WHERE q.id=$1 AND ($2::int IS NULL OR a.partner_account_id=$2) AND (NOT $3::boolean OR q.status IN ('Sendt','Accepteret','Afvist'))",
+        [quoteId, opts.partnerAccountId ?? null, !!(opts.onlyShared || opts.partnerAccountId)],
       )
     ).rows[0];
-    if (!q) return res.status(404).json({ error: "Prisoverslaget findes ikke" });
+    if (!q) return null;
     const lines = (
         await query("SELECT * FROM quote_lines WHERE quote_id=$1 ORDER BY id", [
           q.id,
@@ -6633,9 +6631,11 @@ app.get(
       drawSection("rejected");
 
       if (y < 720) {
-        doc.roundedRect(48, y, contentWidth, Math.min(68, 748 - y), 10).fill(navy);
-        doc.font("Helvetica-Bold").fillColor("#ffffff").fontSize(10).text("Dit svar registreres på sagen", 66, y + 14);
-        doc.font("Helvetica").fillColor("#c9d9e4").fontSize(8.5).text("Svar via linket i den fremsendte e-mail, eller kontakt butikken. Prisoverslaget låses, når dit svar er registreret.", 66, y + 31, { width: 450, lineGap: 2 });
+        const answered = q.status === "Accepteret" || q.status === "Afvist";
+        const when = q.responded_at ? " " + new Date(q.responded_at).toLocaleDateString("da-DK") : "";
+        doc.roundedRect(48, y, contentWidth, Math.min(68, 748 - y), 10).fill(answered ? (q.status === "Accepteret" ? "#168263" : "#c45252") : navy);
+        doc.font("Helvetica-Bold").fillColor("#ffffff").fontSize(10).text(answered ? `Prisoverslaget er ${String(q.status).toLowerCase()}${when}` : "Dit svar registreres på sagen", 66, y + 14);
+        doc.font("Helvetica").fillColor(answered ? "#ffffff" : "#c9d9e4").fontSize(8.5).text(answered ? (q.status === "Afvist" && q.rejection_reason ? "Begrundelse: " + q.rejection_reason : "Svaret er registreret på sagen, og prisoverslaget er låst.") : "Svar via linket i den fremsendte e-mail, eller kontakt butikken. Prisoverslaget låses, når dit svar er registreret.", 66, y + 31, { width: 450, lineGap: 2 });
       }
       const pages = doc.bufferedPageRange();
       for (let page = pages.start; page < pages.start + pages.count; page++) {
@@ -6645,11 +6645,27 @@ app.get(
         doc.font("Helvetica").fillColor(muted).fontSize(7.5).text(`Prisoverslag #${q.id}  ·  Side ${page - pages.start + 1} af ${pages.count}`, 330, 778, { width: 217, align: "right" });
       }
     });
-    res.setHeader("Content-Type", "application/pdf");
-    res.setHeader("Content-Disposition", `inline; filename=prisoverslag-${q.id}.pdf`);
-    res.end(buffer);
-  },
-);
+    return { quote: q, buffer };
+}
+function sendQuotePdf(res: any, out: { quote: any; buffer: Buffer } | null, disposition = "inline") {
+  if (!out) return res.status(404).json({ error: "Prisoverslaget findes ikke" });
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `${disposition}; filename=prisoverslag-${out.quote.id}.pdf`);
+  res.end(out.buffer);
+}
+app.get("/api/quotes/:id/pdf", requireAuth, requirePermission("finance.view"), async (req, res) => {
+  const id = validId(req.params.id);
+  sendQuotePdf(res, id ? await quotePdf(id) : null);
+});
+app.get("/api/partner/quotes/:id/pdf", requirePartner, async (req: any, res) => {
+  const id = validId(req.params.id);
+  sendQuotePdf(res, id ? await quotePdf(id, { partnerAccountId: req.partner.id }) : null, "attachment");
+});
+app.get("/api/public/quotes/:token/pdf", quoteReadRateLimit, async (req, res) => {
+  const hash = crypto.createHash("sha256").update(String(req.params.token)).digest("hex");
+  const r = await query("SELECT id FROM quotes WHERE response_token_hash=$1", [hash]);
+  sendQuotePdf(res, r.rowCount ? await quotePdf(r.rows[0].id, { onlyShared: true }) : null, "attachment");
+});
 async function invoicePdf(invoiceId: number, partnerAccountId: number | null = null) {
   const i = (
     await query(

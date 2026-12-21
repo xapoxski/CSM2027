@@ -5,6 +5,7 @@ import {
   CircleAlert,
   Clock3,
   CreditCard,
+  Download,
   LogOut,
   Package,
   QrCode,
@@ -1042,6 +1043,7 @@ export function PartnerPortalPage() {
                       </div>
                     )}
                     {q.rejection_reason && <small>Begrundelse: {q.rejection_reason}</small>}
+                    <a className="partner-download partner-quote-pdf" href={`/api/partner/quotes/${q.id}/pdf`}>Hent prisoverslag (PDF)</a>
                   </div>
                 ))}
               </section>
@@ -1254,6 +1256,13 @@ export function PublicQuoteResponsePage({ token }: { token: string }) {
             {[quote.vendor, quote.product].filter(Boolean).join(" ")}
           </p>
           {quote.text && <div className="quote-public-intro">{quote.text}</div>}
+          <a
+            className="quote-public-pdf"
+            href={`/api/public/quotes/${encodeURIComponent(token)}/pdf`}
+          >
+            <Download />
+            Hent prisoverslaget som PDF
+          </a>
           {quote.online_payment_required && quote.status === "Sendt" && (
             <div className="quote-payment-notice">
               <CreditCard />
