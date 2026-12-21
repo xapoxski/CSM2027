@@ -94,14 +94,6 @@ Produktionsbuild kontrolleres med:
 npm run build
 ```
 
-## Migrering fra det gamle CSM
+## Dataimport
 
-Den gamle løsning indeholder mange års SQL Server-udvidelser. En sikker produktionsmigrering bør udføres som en separat ETL-kørsel:
-
-1. Eksportér kunder, brugere, aktiviteter og aktivitetsdetaljer fra den aktive SQL Server — ikke fra tilfældige udviklingskopier.
-2. Kortlæg gamle status-, kø-, betalings- og leverandør-id'er til de nye tekstværdier.
-3. Migrér aktiviteter først og derefter historik, dele, tilbud og dokumentmetadata med de oprindelige id'er bevaret i en sporingskolonne.
-4. Kopiér dokumentfiler til upload-volumen og kontrollér filstørrelse/hash.
-5. Sammenlign antal åbne/lukkede aktiviteter og stikprøver på komplette sagsforløb før overgang.
-
-Der er bevidst ikke indbygget automatisk import fra kildekodemappens konfigurationsfiler, da de kan indeholde forældede forbindelser og ikke nødvendigvis er den autoritative produktionsdatabase.
+Der flyttes ingen data fra det gamle CSM (beslutning 21.12.2026). Skal der importeres noget, kommer det fra FixPhones nuværende system – se `MIGRATION.md`.

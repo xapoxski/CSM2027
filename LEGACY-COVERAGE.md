@@ -151,12 +151,11 @@ Før produktionsparitet mangler:
 - rollebegrænsning på kunde-, aktivitet-, dokument-, lager- og fakturahandlinger;
 - brugerstandarder for filtre, kolonner, søgeskabelon, lager og kø;
 - administration af køer, statusser, underkoder, leverandører, produkter, afregningstyper, partnere, transportører, lande, servicetyper og skabeloner;
-- mapping/import af den oprindelige database og historiske dokumenter;
 - backup/restore for PostgreSQL og upload-volume;
 - produktionsoplysninger til SMTP og det valgte økonomisystem;
 - fuld end-to-end-test af alle skrivende workflows.
 
-Den nye database indeholder eksempeldata; den gamle produktionshistorik er ikke migreret.
+Den nye database indeholder eksempeldata. **Data fra det gamle CSM flyttes ikke** (beslutning 21.12.2026); en eventuel import kommer fra FixPhones nuværende system – se `MIGRATION.md`.
 
 ## Integrationer fundet i originalen
 
